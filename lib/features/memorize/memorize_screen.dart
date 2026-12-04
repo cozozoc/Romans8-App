@@ -20,6 +20,9 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
   bool _revealAll = false;
   final Set<int> _revealedWords = {};
   bool _listening = false;
+  bool _processing = false;
+  String _statusMsg = '';
+  double? _downloadProgress;
   String _spoken = '';
   double? _lastAccuracy;
 
@@ -28,58 +31,121 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
   @override
   void dispose() {
     _speech.cancel();
+    _speech.dispose();
     super.dispose();
   }
 
   void _goTo(int nextIdx) {
-    if (nextIdx < 0 || nextIdx >= _verses.length) return;
+    if (nextIdx < 0 || nextIdx >= _verses.length || _processing) return;
     _speech.stop();
     setState(() {
       _idx = nextIdx;
       _revealAll = false;
       _revealedWords.clear();
       _listening = false;
+      _statusMsg = '';
+      _downloadProgress = null;
       _spoken = '';
       _lastAccuracy = null;
     });
   }
 
   Future<void> _toggleMic() async {
+    if (_processing) return;
+    final cur = _verses[_idx];
+
     if (_listening) {
-      await _speech.stop();
-      setState(() => _listening = false);
+      setState(() {
+        _listening = false;
+        _processing = _speech.isBatchWhisper;
+      });
+      final text = await _speech.stopAndTranscribe(
+        promptHint: cur.text,
+        onStatus: (p, msg) {
+          if (!mounted) return;
+          setState(() {
+            _downloadProgress = p;
+            _statusMsg = msg;
+          });
+        },
+      );
+      if (!mounted) return;
+      final finalText = text.isNotEmpty ? text : _spoken;
+      double? acc;
+      if (finalText.isNotEmpty) {
+        final report =
+            KaraokeEngine.gradePassage([cur], finalText, elapsedSeconds: 0);
+        acc = report.results.isNotEmpty ? report.results.first.accuracy : 0.0;
+      }
+      setState(() {
+        _processing = false;
+        _downloadProgress = null;
+        _statusMsg = finalText.isEmpty ? '인식된 음성이 없습니다. 다시 시도해 주세요.' : '';
+        _spoken = finalText;
+        _lastAccuracy = acc;
+        if (acc != null && acc >= 0.78) {
+          _revealAll = true;
+        }
+      });
       return;
     }
-    final cur = _verses[_idx];
+
     setState(() {
       _spoken = '';
       _lastAccuracy = null;
+      _statusMsg = _speech.isBatchWhisper ? '로컬 Whisper 준비 중…' : '';
+      _downloadProgress = null;
     });
-    final ok = await _speech.startListening(
-      onResult: (text, isFinal) {
-        if (!mounted) return;
-        final report =
-            KaraokeEngine.gradePassage([cur], text, elapsedSeconds: 0);
-        final acc =
-            report.results.isNotEmpty ? report.results.first.accuracy : 0.0;
-        setState(() {
-          _spoken = text;
-          _lastAccuracy = acc;
-          if (acc >= 0.78) {
-            _revealAll = true;
-          }
-          if (isFinal) _listening = false;
-        });
-      },
-    );
-    if (!mounted) return;
-    if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('이 기기에서 마이크 음성 인식을 시작할 수 없습니다.')),
+    try {
+      final ok = await _speech.startListening(
+        onStatus: (p, msg) {
+          if (!mounted) return;
+          setState(() {
+            _downloadProgress = p;
+            _statusMsg = msg;
+          });
+        },
+        onResult: (text, isFinal) {
+          if (!mounted) return;
+          final report =
+              KaraokeEngine.gradePassage([cur], text, elapsedSeconds: 0);
+          final acc =
+              report.results.isNotEmpty ? report.results.first.accuracy : 0.0;
+          setState(() {
+            _spoken = text;
+            _lastAccuracy = acc;
+            if (acc >= 0.78) {
+              _revealAll = true;
+            }
+            if (isFinal) _listening = false;
+          });
+        },
       );
-      return;
+      if (!mounted) return;
+      if (!ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _statusMsg.isNotEmpty
+                  ? _statusMsg
+                  : '이 기기에서 마이크 음성 인식을 시작할 수 없습니다.',
+            ),
+          ),
+        );
+        return;
+      }
+      setState(() {
+        _listening = true;
+        _downloadProgress = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _listening = false;
+        _downloadProgress = null;
+        _statusMsg = '음성 준비 오류: $e';
+      });
     }
-    setState(() => _listening = true);
   }
 
   @override
@@ -225,7 +291,10 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                if (_spoken.isNotEmpty || _listening)
+                if (_spoken.isNotEmpty ||
+                    _listening ||
+                    _processing ||
+                    _statusMsg.isNotEmpty)
                   Container(
                     width: double.infinity,
                     margin: const EdgeInsets.only(bottom: 12),
@@ -234,30 +303,53 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                       color: cs.surfaceContainerHighest.withValues(alpha: 0.6),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.mic_rounded,
-                          size: 18,
-                          color: _listening ? cs.error : cs.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _spoken.isEmpty ? '말씀을 암송해 주세요…' : _spoken,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (_lastAccuracy != null) ...[
-                          const SizedBox(width: 8),
-                          Chip(
-                            label: Text(
-                              '${(_lastAccuracy! * 100).round()}%',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w800),
+                        Row(
+                          children: [
+                            if (_processing)
+                              const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            else
+                              Icon(
+                                Icons.mic_rounded,
+                                size: 18,
+                                color: _listening ? cs.error : cs.primary,
+                              ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _statusMsg.isNotEmpty
+                                    ? _statusMsg
+                                    : (_spoken.isEmpty
+                                        ? '말씀을 암송해 주세요…'
+                                        : _spoken),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                            visualDensity: VisualDensity.compact,
+                            if (_lastAccuracy != null) ...[
+                              const SizedBox(width: 8),
+                              Chip(
+                                label: Text(
+                                  '${(_lastAccuracy! * 100).round()}%',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800),
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (_downloadProgress != null) ...[
+                          const SizedBox(height: 8),
+                          LinearProgressIndicator(
+                            value: _downloadProgress!.clamp(0.0, 1.0),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                         ],
                       ],
@@ -266,7 +358,9 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                 Row(
                   children: [
                     OutlinedButton.icon(
-                      onPressed: _idx > 0 ? () => _goTo(_idx - 1) : null,
+                      onPressed: _idx > 0 && !_processing
+                          ? () => _goTo(_idx - 1)
+                          : null,
                       icon: const Icon(Icons.chevron_left_rounded),
                       label: const Text('이전'),
                     ),
@@ -276,16 +370,24 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                         style: _listening
                             ? FilledButton.styleFrom(backgroundColor: cs.error)
                             : null,
-                        onPressed: _toggleMic,
+                        onPressed: _processing ? null : _toggleMic,
                         icon: Icon(_listening
                             ? Icons.stop_rounded
                             : Icons.mic_rounded),
-                        label: Text(_listening ? '음성 중지' : '음성 암송 체크'),
+                        label: Text(
+                          _processing
+                              ? '로컬 Whisper 인식 중…'
+                              : (_listening
+                                  ? (_speech.isBatchWhisper
+                                      ? '녹음 완료 · 채점하기'
+                                      : '음성 중지')
+                                  : '음성 암송 체크'),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     OutlinedButton.icon(
-                      onPressed: _idx < _verses.length - 1
+                      onPressed: _idx < _verses.length - 1 && !_processing
                           ? () => _goTo(_idx + 1)
                           : null,
                       icon: const Icon(Icons.chevron_right_rounded),

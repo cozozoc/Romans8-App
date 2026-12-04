@@ -47,6 +47,24 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter build windows --release
+      - name: Bundle prebuilt whisper.cpp Windows x64 CLI
+        shell: pwsh
+        run: |
+          $zip = "$env:TEMP\whisper-bin-x64.zip"
+          Invoke-WebRequest -Uri "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip" -OutFile $zip
+          $dest = "build\windows\x64\runner\Release\whisper"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          # Flatten if archive extracted into Release/ subdirectory
+          $sub = Join-Path $dest "Release"
+          if (Test-Path $sub) {
+            Move-Item -Path "$sub\*" -Destination $dest -Force
+            Remove-Item -Path $sub -Recurse -Force
+          }
+          Get-ChildItem $dest
+          if (-not (Test-Path "$dest\whisper-cli.exe")) {
+            throw "whisper-cli.exe not found in $dest"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: romans8-windows-x64

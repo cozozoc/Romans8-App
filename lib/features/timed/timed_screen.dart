@@ -28,7 +28,10 @@ class _TimedScreenState extends State<TimedScreen>
   double _elapsedMs = 0;
   int _activeVi = 0;
   bool _finished = false;
+  bool _transcribing = false;
   String _spokenTranscript = '';
+  String _micStatus = '';
+  double? _downloadProgress;
   bool _micActive = false;
 
   @override
@@ -50,18 +53,41 @@ class _TimedScreenState extends State<TimedScreen>
     }).toList();
     _rowKeys = List.generate(_verses.length, (_) => GlobalKey());
 
-    _ticker = createTicker(_onTick)..start();
-    _startMicLoop();
+    _ticker = createTicker(_onTick);
+    _startMicAndTicker();
   }
 
-  Future<void> _startMicLoop() async {
-    final ok = await _speech.startListening(
-      onResult: (text, _) {
-        if (!mounted || _finished) return;
-        setState(() => _spokenTranscript = text);
-      },
-    );
-    if (mounted) setState(() => _micActive = ok);
+  Future<void> _startMicAndTicker() async {
+    try {
+      final ok = await _speech.startListening(
+        onStatus: (p, msg) {
+          if (!mounted || _finished) return;
+          setState(() {
+            _downloadProgress = p;
+            _micStatus = msg;
+          });
+        },
+        onResult: (text, _) {
+          if (!mounted || _finished) return;
+          setState(() => _spokenTranscript = text);
+        },
+      );
+      if (!mounted || _finished) return;
+      setState(() {
+        _micActive = ok;
+        _downloadProgress = null;
+      });
+    } catch (e) {
+      if (!mounted || _finished) return;
+      setState(() {
+        _micActive = false;
+        _downloadProgress = null;
+        _micStatus = '마이크 준비 오류: $e';
+      });
+    }
+    if (mounted && !_finished) {
+      _ticker.start();
+    }
   }
 
   void _onTick(Duration elapsed) {
@@ -101,11 +127,29 @@ class _TimedScreenState extends State<TimedScreen>
     if (_finished) return;
     _finished = true;
     _ticker.stop();
-    await _speech.stop();
+    if (mounted && _speech.isBatchWhisper && _micActive) {
+      setState(() {
+        _transcribing = true;
+        _micStatus = '🧠 로컬 Whisper(오프라인)로 전체 암송을 채점하는 중…';
+      });
+    }
+    final promptHint = _verses.take(3).map((v) => v.text).join(' ');
+    final batchText = await _speech.stopAndTranscribe(
+      promptHint: promptHint,
+      onStatus: (p, msg) {
+        if (!mounted) return;
+        setState(() {
+          _downloadProgress = p;
+          _micStatus = msg;
+        });
+      },
+    );
+    final finalTranscript =
+        batchText.isNotEmpty ? batchText : _spokenTranscript;
     if (!mounted) return;
     final report = KaraokeEngine.gradePassage(
       _verses,
-      _spokenTranscript,
+      finalTranscript,
       elapsedSeconds: (_elapsedMs / 1000).round(),
     );
     Navigator.of(context).pushReplacement(
@@ -122,6 +166,7 @@ class _TimedScreenState extends State<TimedScreen>
   void dispose() {
     _ticker.dispose();
     _speech.cancel();
+    _speech.dispose();
     super.dispose();
   }
 
@@ -346,25 +391,46 @@ class _TimedScreenState extends State<TimedScreen>
                     color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        Icons.mic_rounded,
-                        size: 18,
-                        color: _micActive ? cs.error : cs.outline,
+                      Row(
+                        children: [
+                          if (_transcribing)
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else
+                            Icon(
+                              Icons.mic_rounded,
+                              size: 18,
+                              color: _micActive ? cs.error : cs.outline,
+                            ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _spokenTranscript.isNotEmpty
+                                  ? _spokenTranscript
+                                  : (_micStatus.isNotEmpty
+                                      ? _micStatus
+                                      : (_micActive
+                                          ? '노래방 색 변화에 맞춰 끝까지 암송해 주세요…'
+                                          : '마이크 없이 페이스 연습 중입니다.')),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _spokenTranscript.isEmpty
-                              ? (_micActive
-                                  ? '노래방 색 변화에 맞춰 끝까지 암송해 주세요…'
-                                  : '마이크 없이 페이스 연습 중입니다.')
-                              : _spokenTranscript,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                      if (_downloadProgress != null) ...[
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(
+                          value: _downloadProgress!.clamp(0.0, 1.0),
+                          borderRadius: BorderRadius.circular(999),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
@@ -372,15 +438,21 @@ class _TimedScreenState extends State<TimedScreen>
                 Row(
                   children: [
                     OutlinedButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: _transcribing
+                          ? null
+                          : () => Navigator.of(context).pop(),
                       child: const Text('중단'),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: _finishNow,
+                        onPressed: _transcribing ? null : _finishNow,
                         icon: const Icon(Icons.check_circle_outline_rounded),
-                        label: const Text('지금 끝내고 일괄 채점하기'),
+                        label: Text(
+                          _transcribing
+                              ? '로컬 Whisper로 채점 중…'
+                              : '지금 끝내고 일괄 채점하기',
+                        ),
                       ),
                     ),
                   ],
