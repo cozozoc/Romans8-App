@@ -552,4 +552,56 @@ void main() {
       expect(reloaded.windowsSttEngine, WindowsSttEngine.zipformerStreaming);
     });
   });
+
+  group('KaraokeEngine.trackReadingCursor', () {
+    const v1 = VerseEntry(
+      bookKey: 'psalms-1',
+      verseNum: 1,
+      label: '시편 1편 1절',
+      text: '복 있는 사람은 악인들의 꾀를 따르지 아니하며',
+    );
+    const v2 = VerseEntry(
+      bookKey: 'psalms-1',
+      verseNum: 2,
+      label: '시편 1편 2절',
+      text: '오직 여호와의 율법을 즐거워하여 그의 율법을 주야로 묵상하는도다',
+    );
+
+    test('advances word cursor smoothly on partial Korean speech', () {
+      final s0 = KaraokeEngine.trackReadingCursor(v1, '');
+      expect(s0.verseComplete, isFalse);
+      expect(s0.matchedWords, 0);
+      expect(s0.nextWordIdx, 0);
+
+      final s1 = KaraokeEngine.trackReadingCursor(v1, '보긴는 사람은');
+      expect(s1.verseComplete, isFalse);
+      expect(s1.matchedWords, 3);
+      expect(s1.readWordIndices, {0, 1, 2});
+      expect(s1.nextWordIdx, 3); // "악인들의"
+    });
+
+    test('matches phonetic 꾀를/끼를 and marks verse complete cleanly', () {
+      final done = KaraokeEngine.trackReadingCursor(
+        v1,
+        '복 있는 사람은 악인들의 끼를 따르지 아니하며',
+        nextVerse: v2,
+      );
+      expect(done.verseComplete, isTrue);
+      expect(done.matchedWords, 7);
+      expect(done.nextWordIdx, -1);
+    });
+
+    test('detects spillover into next verse without dropping next-verse words',
+        () {
+      final clean = KaraokeEngine.normalizeKorean(
+        '복 있는 사람은 악인들의 꾀를 따르지 아니하며 오직 여호와의 율법을',
+      );
+      final r1 = KaraokeEngine.trackReadingCursor(v1, clean, nextVerse: v2);
+      expect(r1.verseComplete, isTrue);
+      final tail = clean.substring(r1.consumedNormChars);
+      final r2 = KaraokeEngine.trackReadingCursor(v2, tail);
+      expect(r2.matchedWords, 3); // 오직, 여호와의, 율법을
+      expect(r2.nextWordIdx, 3); // 즐거워하여
+    });
+  });
 }

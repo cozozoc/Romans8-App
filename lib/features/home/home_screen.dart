@@ -589,7 +589,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ),
                           icon: Icon(
-                            Icons.volume_up_rounded,
+                            Icons.mic_rounded,
                             size: 17,
                             color: p.gold,
                           ),
@@ -1195,13 +1195,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         builder: (_) => ReadAloudScreen(
                           controller: widget.controller,
                           overrideVerses: items,
-                          titleOverride: '북마크 낭독',
+                          titleOverride: '북마크 읽기',
                         ),
                       ),
                     );
                   },
                   child: const Text(
-                    '낭독',
+                    '읽기',
                     maxLines: 1,
                     softWrap: false,
                     overflow: TextOverflow.ellipsis,
