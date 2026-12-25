@@ -84,4 +84,19 @@ class AppTheme {
       ),
     );
   }
+
+  static Color successColor(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? const Color(0xFF4ADE80)
+          : const Color(0xFF15803D);
+
+  static Color warningBackground(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? const Color(0xFF422006)
+          : const Color(0xFFFEF3C7);
+
+  static Color warningForeground(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? const Color(0xFFFCD34D)
+          : const Color(0xFF92400E);
 }

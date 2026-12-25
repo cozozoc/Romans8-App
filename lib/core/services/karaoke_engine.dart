@@ -1,4 +1,6 @@
+import 'dart:math';
 import '../models/bible_book.dart';
+import 'blank_engine.dart';
 
 class SyllableTiming {
   final String char;
@@ -66,6 +68,8 @@ class VerseGradeResult {
   final bool passed;
   final int matchedWords;
   final int totalWords;
+  final List<String> wordTokens;
+  final Set<int> matchedWordIndices;
 
   const VerseGradeResult({
     required this.verse,
@@ -73,7 +77,11 @@ class VerseGradeResult {
     required this.passed,
     required this.matchedWords,
     required this.totalWords,
+    this.wordTokens = const [],
+    this.matchedWordIndices = const {},
   });
+
+  bool isWordMatched(int tokenIdx) => matchedWordIndices.contains(tokenIdx);
 }
 
 class PassageGradeReport {
@@ -92,9 +100,33 @@ class PassageGradeReport {
   });
 }
 
+class _MatchHit {
+  final int index;
+  final int length;
+
+  const _MatchHit(this.index, this.length);
+}
+
 class KaraokeEngine {
+  static final RegExp _nonWordRe = RegExp(r'[^가-힣a-zA-Z0-9]');
+  static final RegExp _pronounceableCharRe = RegExp(r'[가-힣a-zA-Z0-9]');
+  static final RegExp _bracketTagRe = RegExp(r'\[[^\]]*\]');
+  static final RegExp _parenNoiseRe = RegExp(
+    r'\(\s*(?:음악|박수|웃음|한숨|침묵|잡음|노래|소음|music|applause|laughter|silence)\s*\)',
+    caseSensitive: false,
+  );
+
+  /// Removes non-speech tags emitted by Whisper (e.g. `[음악]`, `(박수)`).
+  static String stripWhisperArtifacts(String raw) {
+    return raw
+        .replaceAll(_bracketTagRe, ' ')
+        .replaceAll(_parenNoiseRe, ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   static String normalizeKorean(String s) {
-    return s.replaceAll(RegExp(r'[^가-힣a-zA-Z0-9]'), '').toLowerCase();
+    return s.replaceAll(_nonWordRe, '').toLowerCase();
   }
 
   static int countSyllables(String text) {
@@ -102,13 +134,31 @@ class KaraokeEngine {
     return norm.isEmpty ? 1 : norm.length;
   }
 
-  /// Distributes `totalDurationMs` proportionally across every syllable of every verse.
+  /// Suggests a comfortable timed-recitation duration in seconds based on
+  /// syllable count (~4.0 syllables/sec), rounded to 5-second steps.
+  static int recommendedDurationSeconds(
+    List<VerseEntry> verses, {
+    double syllablesPerSecond = 4.0,
+  }) {
+    if (verses.isEmpty) return 60;
+    final totalSyl =
+        verses.fold<int>(0, (sum, v) => sum + countSyllables(v.text));
+    final raw = (totalSyl / syllablesPerSecond).ceil();
+    final rounded = ((raw + 4) ~/ 5) * 5;
+    return rounded.clamp(15, 3600);
+  }
+
+  /// Distributes `totalDurationMs` proportionally across every pronounced
+  /// syllable of every verse, attaching punctuation marks without extra pause.
   static TimedKaraokeSchedule buildSchedule(
     List<VerseEntry> verses,
     double totalDurationMs,
   ) {
     if (verses.isEmpty) {
-      return TimedKaraokeSchedule(totalDurationMs: totalDurationMs, verses: const []);
+      return TimedKaraokeSchedule(
+        totalDurationMs: totalDurationMs,
+        verses: const [],
+      );
     }
     final verseWeights = verses.map((v) => countSyllables(v.text)).toList();
     final totalWeight = verseWeights.fold<int>(0, (a, b) => a + b);
@@ -123,16 +173,19 @@ class KaraokeEngine {
       final vStart = cursorMs;
       final vEnd = vi == verses.length - 1 ? totalDurationMs : cursorMs + vDur;
 
-      final rawWords = v.text
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .trim()
-          .split(' ')
-          .where((w) => w.isNotEmpty)
-          .toList();
-
-      final wordWeights = rawWords.map((w) => w == '/' ? 0 : countSyllables(w)).toList();
+      final rawWords = BlankEngine.splitWords(v.text);
+      final wordWeights =
+          rawWords.map((w) => w == '/' ? 0 : countSyllables(w)).toList();
       final vWordWeightSum = wordWeights.fold<int>(0, (a, b) => a + b);
       final safeVWeight = vWordWeightSum > 0 ? vWordWeightSum : 1;
+
+      int lastNonSepIdx = -1;
+      for (int i = rawWords.length - 1; i >= 0; i--) {
+        if (rawWords[i] != '/') {
+          lastNonSepIdx = i;
+          break;
+        }
+      }
 
       final wordTimings = <WordTiming>[];
       double wCursor = vStart;
@@ -152,17 +205,40 @@ class KaraokeEngine {
         }
         final wDur = (vEnd - vStart) * (wordWeights[wi] / safeVWeight);
         final wStart = wCursor;
-        final wEnd = wCursor + wDur;
+        final wEnd = wi == lastNonSepIdx ? vEnd : wCursor + wDur;
 
         final chars = w.split('');
-        final step = chars.isEmpty ? wDur : wDur / chars.length;
+        final pronounceableCount =
+            chars.where((c) => _pronounceableCharRe.hasMatch(c)).length;
+        final effectiveDur = wEnd - wStart;
+        final step = pronounceableCount > 0
+            ? effectiveDur / pronounceableCount
+            : (chars.isEmpty ? effectiveDur : effectiveDur / chars.length);
+
         final syls = <SyllableTiming>[];
+        double sCursor = wStart;
         for (int ci = 0; ci < chars.length; ci++) {
-          syls.add(SyllableTiming(
-            char: chars[ci],
-            startMs: wStart + ci * step,
-            endMs: wStart + (ci + 1) * step,
-          ));
+          final ch = chars[ci];
+          final isPronounceable =
+              pronounceableCount == 0 || _pronounceableCharRe.hasMatch(ch);
+          if (isPronounceable) {
+            final sStart = sCursor;
+            final sEnd = sStart + step;
+            syls.add(SyllableTiming(
+              char: ch,
+              startMs: sStart,
+              endMs: sEnd,
+            ));
+            sCursor = sEnd;
+          } else {
+            // Punctuation inherits the timestamp at the current position
+            // so it highlights with its neighbor without stretching timing.
+            syls.add(SyllableTiming(
+              char: ch,
+              startMs: sCursor,
+              endMs: sCursor,
+            ));
+          }
         }
 
         wordTimings.add(WordTiming(
@@ -193,59 +269,220 @@ class KaraokeEngine {
     );
   }
 
-  /// Aligns a continuous spoken transcript across all verses in order and grades each verse.
+  static List<int> _toJamoUnits(String s) {
+    final units = <int>[];
+    for (final rune in s.runes) {
+      if (rune >= 0xAC00 && rune <= 0xD7A3) {
+        final code = rune - 0xAC00;
+        final cho = code ~/ 588;
+        final jung = (code % 588) ~/ 28;
+        final jong = code % 28;
+        units.add(0x1000 + cho);
+        units.add(0x2000 + jung);
+        units.add(0x3000 + jong);
+      } else {
+        units.add(rune);
+        units.add(rune);
+        units.add(rune);
+      }
+    }
+    return units;
+  }
+
+  static double _hangulSimilarity(String a, String b) {
+    if (a == b) return 1.0;
+    if (a.length != b.length || a.isEmpty) return 0.0;
+    final ja = _toJamoUnits(a);
+    final jb = _toJamoUnits(b);
+    if (ja.length != jb.length || ja.isEmpty) return 0.0;
+    int same = 0;
+    for (int i = 0; i < ja.length; i++) {
+      if (ja[i] == jb[i]) same++;
+    }
+    return same / ja.length;
+  }
+
+  static _MatchHit? _findWordInSlice(
+    String slice,
+    String target, {
+    bool allowFuzzy = true,
+  }) {
+    final exactIdx = slice.indexOf(target);
+    if (exactIdx != -1) {
+      return _MatchHit(exactIdx, target.length);
+    }
+    if (!allowFuzzy || target.length < 3 || slice.length < target.length - 1) {
+      return null;
+    }
+
+    // Check minor Korean STT vowel/consonant confusion on same-length window.
+    if (slice.length >= target.length) {
+      int bestIdx = -1;
+      double bestSim = 0.0;
+      final limit = slice.length - target.length;
+      for (int i = 0; i <= limit; i++) {
+        final cand = slice.substring(i, i + target.length);
+        final sim = _hangulSimilarity(target, cand);
+        if (sim >= 0.88 && sim > bestSim) {
+          bestSim = sim;
+          bestIdx = i;
+          if (sim == 1.0) break;
+        }
+      }
+      if (bestIdx != -1) {
+        return _MatchHit(bestIdx, target.length);
+      }
+    }
+
+    // Fallback: Korean suffix/ending variation (e.g. -하였음이라 vs -하였습니다).
+    final prefix = target.substring(0, target.length - 1);
+    final prefixIdx = slice.indexOf(prefix);
+    if (prefixIdx != -1) {
+      return _MatchHit(prefixIdx, prefix.length);
+    }
+    return null;
+  }
+
+  static int? _findAnchorCursor(
+    String cleanSpoken,
+    int cursor,
+    int wideEnd,
+    List<String> normWords,
+  ) {
+    final wideSlice = cleanSpoken.substring(cursor, wideEnd);
+    // Prefer two consecutive words (combined >= 4 chars) to avoid false jumps.
+    for (int i = 0; i < normWords.length - 1; i++) {
+      final w1 = normWords[i];
+      final w2 = normWords[i + 1];
+      if (w1.isEmpty || w2.isEmpty) continue;
+      final pair = '$w1$w2';
+      if (pair.length < 4) continue;
+      final idx = wideSlice.indexOf(pair);
+      if (idx != -1) {
+        return cursor + idx;
+      }
+    }
+    // Secondary anchor: a distinctive single word (>= 4 syllables).
+    for (final w in normWords) {
+      if (w.length < 4) continue;
+      final idx = wideSlice.indexOf(w);
+      if (idx != -1) {
+        return cursor + idx;
+      }
+    }
+    return null;
+  }
+
+  /// Aligns a continuous spoken transcript across all verses in order and
+  /// grades each verse with per-word match indices.
   static PassageGradeReport gradePassage(
     List<VerseEntry> verses,
     String spokenTranscript, {
     required int elapsedSeconds,
   }) {
-    final cleanSpoken = normalizeKorean(spokenTranscript);
+    final cleanedInput = stripWhisperArtifacts(spokenTranscript);
+    final cleanSpoken = normalizeKorean(cleanedInput);
     final results = <VerseGradeResult>[];
     int cursor = 0;
     int totalMatched = 0;
     int totalWordsAll = 0;
     int passedCount = 0;
+    bool needsResync = false;
+    int skippedExpectedChars = 0;
 
     for (final v in verses) {
-      final words = v.text
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .trim()
-          .split(' ')
-          .where((w) => w.isNotEmpty && w != '/')
-          .toList();
-      int matched = 0;
+      final tokens = BlankEngine.splitWords(v.text);
+      final wordPositions = <int>[];
+      final normWords = <String>[];
+      int vNormLen = 0;
 
-      for (final w in words) {
+      for (int ti = 0; ti < tokens.length; ti++) {
+        final w = tokens[ti];
+        if (w == '/') continue;
         final nw = normalizeKorean(w);
         if (nw.isEmpty) continue;
-        final searchWindowEnd = (cursor + 120).clamp(cursor, cleanSpoken.length);
-        final slice = cleanSpoken.substring(cursor, searchWindowEnd);
+        wordPositions.add(ti);
+        normWords.add(nw);
+        vNormLen += nw.length;
+      }
 
-        int foundIdx = slice.indexOf(nw);
-        int advanceBy = nw.length;
-        if (foundIdx == -1 && nw.length >= 3) {
-          final prefix = nw.substring(0, nw.length - 1);
-          foundIdx = slice.indexOf(prefix);
-          advanceBy = prefix.length;
-        }
-        if (foundIdx != -1) {
-          matched++;
-          cursor = cursor + foundIdx + advanceBy;
+      if (needsResync && cursor < cleanSpoken.length && normWords.isNotEmpty) {
+        final wideSpan = max(240, skippedExpectedChars * 2 + vNormLen * 2);
+        final wideEnd = (cursor + wideSpan).clamp(cursor, cleanSpoken.length);
+        final anchor =
+            _findAnchorCursor(cleanSpoken, cursor, wideEnd, normWords);
+        if (anchor != null) {
+          cursor = anchor;
+          needsResync = false;
+          skippedExpectedChars = 0;
         }
       }
 
-      final acc = words.isEmpty ? 1.0 : matched / words.length;
+      final startCursor = cursor;
+      final matchedIndices = <int>{};
+      int matched = 0;
+      int matchedSyllables = 0;
+      bool matchedAnyInVerse = false;
+
+      for (int wi = 0; wi < normWords.length; wi++) {
+        if (cursor >= cleanSpoken.length) break;
+        final nw = normWords[wi];
+        final isFirstUnmatched = !matchedAnyInVerse;
+
+        final int lookahead;
+        if (nw.length <= 1) {
+          lookahead = isFirstUnmatched ? 18 : 10;
+        } else if (nw.length == 2) {
+          lookahead = isFirstUnmatched ? 36 : 24;
+        } else {
+          lookahead = isFirstUnmatched
+              ? max(64, vNormLen)
+              : max(48, (vNormLen ~/ 2) + 24);
+        }
+
+        final windowEnd = (cursor + lookahead).clamp(cursor, cleanSpoken.length);
+        final slice = cleanSpoken.substring(cursor, windowEnd);
+        final hit = _findWordInSlice(slice, nw, allowFuzzy: nw.length >= 3);
+        if (hit != null) {
+          matched++;
+          matchedSyllables += hit.length;
+          matchedAnyInVerse = true;
+          matchedIndices.add(wordPositions[wi]);
+          cursor = cursor + hit.index + hit.length;
+        }
+      }
+
+      // Discard a lone 1-syllable coincidence on multi-word verses so a
+      // skipped verse cannot steal the opening syllable of the next verse.
+      if (normWords.length >= 3 && matched == 1 && matchedSyllables <= 1) {
+        matched = 0;
+        matchedIndices.clear();
+      }
+
+      if (matched == 0) {
+        cursor = startCursor;
+        needsResync = true;
+        skippedExpectedChars += vNormLen;
+      } else {
+        needsResync = false;
+        skippedExpectedChars = 0;
+      }
+
+      final totalWords = normWords.length;
+      final acc = totalWords == 0 ? 1.0 : matched / totalWords;
       final passed = acc >= 0.72;
       if (passed) passedCount++;
       totalMatched += matched;
-      totalWordsAll += words.length;
+      totalWordsAll += totalWords;
 
       results.add(VerseGradeResult(
         verse: v,
         accuracy: acc,
         passed: passed,
         matchedWords: matched,
-        totalWords: words.length,
+        totalWords: totalWords,
+        wordTokens: tokens,
+        matchedWordIndices: matchedIndices,
       ));
     }
 
@@ -255,7 +492,7 @@ class KaraokeEngine {
       overallAccuracy: overall,
       passedCount: passedCount,
       elapsedSeconds: elapsedSeconds,
-      spokenTranscript: spokenTranscript,
+      spokenTranscript: cleanedInput,
     );
   }
 }

@@ -31,4 +31,28 @@ class BlankEngine {
     final shuffled = List<int>.from(eligible)..shuffle(rng);
     return shuffled.take(targetCount).toSet();
   }
+
+  static const List<String> _choseongList = [
+    'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ',
+    'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
+  ];
+
+  /// Converts Hangul syllables in [word] into their initial consonants (초성)
+  /// while preserving punctuation and non-Hangul characters.
+  static String extractChoseong(String word) {
+    final buf = StringBuffer();
+    for (final rune in word.runes) {
+      if (rune >= 0xAC00 && rune <= 0xD7A3) {
+        final idx = (rune - 0xAC00) ~/ 588;
+        buf.write(_choseongList[idx]);
+      } else if ((rune >= 0x41 && rune <= 0x5A) ||
+          (rune >= 0x61 && rune <= 0x7A) ||
+          (rune >= 0x30 && rune <= 0x39)) {
+        buf.write('_');
+      } else {
+        buf.writeCharCode(rune);
+      }
+    }
+    return buf.toString();
+  }
 }

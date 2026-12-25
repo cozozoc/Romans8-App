@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.thomasbible" "\0"
-            VALUE "FileDescription", "romans8_app" "\0"
+            VALUE "FileDescription", "Bible Memorization (Romans8)" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "romans8_app" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.thomasbible. All rights reserved." "\0"
             VALUE "OriginalFilename", "romans8_app.exe" "\0"
-            VALUE "ProductName", "romans8_app" "\0"
+            VALUE "ProductName", "Bible Memorization (Romans8)" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -1,7 +1,95 @@
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:romans8_app/core/models/bible_book.dart';
+import 'package:romans8_app/core/services/bible_repository.dart';
 import 'package:romans8_app/core/services/blank_engine.dart';
 import 'package:romans8_app/core/services/karaoke_engine.dart';
+import 'package:romans8_app/core/services/settings_store.dart';
+import 'package:romans8_app/core/services/windows_whisper_service.dart';
+import 'package:romans8_app/core/state/app_controller.dart';
+
+Uint8List _buildPcmWav(List<int> samples, {bool extraChunk = false}) {
+  final extraChunkBytes = extraChunk ? 12 : 0; // "LIST" size 4 + 4 bytes body
+  final dataBytes = samples.length * 2;
+  final totalSize = 12 + 24 + extraChunkBytes + 8 + dataBytes;
+  final bd = ByteData(totalSize);
+  int o = 0;
+
+  void writeAscii(String s) {
+    for (final c in s.codeUnits) {
+      bd.setUint8(o++, c);
+    }
+  }
+
+  writeAscii('RIFF');
+  bd.setUint32(o, totalSize - 8, Endian.little);
+  o += 4;
+  writeAscii('WAVE');
+
+  writeAscii('fmt ');
+  bd.setUint32(o, 16, Endian.little);
+  o += 4;
+  bd.setUint16(o, 1, Endian.little); // PCM
+  o += 2;
+  bd.setUint16(o, 1, Endian.little); // mono
+  o += 2;
+  bd.setUint32(o, 16000, Endian.little); // sample rate
+  o += 4;
+  bd.setUint32(o, 32000, Endian.little); // byte rate
+  o += 4;
+  bd.setUint16(o, 2, Endian.little); // block align
+  o += 2;
+  bd.setUint16(o, 16, Endian.little); // bits per sample
+  o += 2;
+
+  if (extraChunk) {
+    writeAscii('JUNK');
+    bd.setUint32(o, 4, Endian.little);
+    o += 4;
+    o += 4;
+  }
+
+  writeAscii('data');
+  bd.setUint32(o, dataBytes, Endian.little);
+  o += 4;
+  for (final s in samples) {
+    bd.setInt16(o, s.clamp(-32768, 32767), Endian.little);
+    o += 2;
+  }
+  return bd.buffer.asUint8List();
+}
+
+class _FakeRepo extends BibleRepository {
+  @override
+  Future<List<BibleBook>> loadBooks() async {
+    return const [
+      BibleBook(
+        key: 'romans-8',
+        name: '로마서 8장',
+        category: 'training',
+        itemUnit: '절',
+        startVerse: 1,
+        endVerse: 2,
+        verses: {
+          1: '그러므로 이제 그리스도 예수 안에 있는 자에게는 결코 정죄함이 없나니',
+          2: '이는 그리스도 예수 안에 있는 생명의 성령의 법이 죄와 사망의 법에서 너를 해방하였음이라',
+        },
+      ),
+      BibleBook(
+        key: 'psalms-1',
+        name: '시편 1편',
+        category: 'bible-memory',
+        itemUnit: '절',
+        startVerse: 1,
+        endVerse: 1,
+        verses: {
+          1: '복 있는 사람은 악인들의 꾀를 따르지 아니하며 죄인들의 길에 서지 아니하며',
+        },
+      ),
+    ];
+  }
+}
 
 void main() {
   group('BlankEngine', () {
@@ -23,16 +111,31 @@ void main() {
         equals(lv3),
       );
     });
+
+    test('excludes slash separators from blank indices', () {
+      final words = BlankEngine.splitWords('믿음 소망 / 사랑은 제일이라');
+      final lv5 = BlankEngine.pickBlankIndices(words, 5, seedOffset: 1);
+      expect(lv5.contains(2), isFalse);
+      expect(lv5.length, 4);
+    });
+
+    test('extracts Korean choseong while preserving punctuation', () {
+      expect(BlankEngine.extractChoseong('정죄함이'), 'ㅈㅈㅎㅇ');
+      expect(BlankEngine.extractChoseong('예수,'), 'ㅇㅅ,');
+      expect(BlankEngine.extractChoseong('해방하였음이라!'), 'ㅎㅂㅎㅇㅇㅇㄹ!');
+    });
   });
 
   group('KaraokeEngine', () {
     const sampleVerses = [
       VerseEntry(
+        bookKey: 'romans-8',
         verseNum: 1,
         label: '로마서 8장 1절',
         text: '그러므로 이제 그리스도 예수 안에 있는 자에게는 결코 정죄함이 없나니',
       ),
       VerseEntry(
+        bookKey: 'romans-8',
         verseNum: 2,
         label: '로마서 8장 2절',
         text: '이는 그리스도 예수 안에 있는 생명의 성령의 법이 죄와 사망의 법에서 너를 해방하였음이라',
@@ -48,7 +151,31 @@ void main() {
       expect(sched.verses[0].words.first.syllables.isNotEmpty, true);
     });
 
-    test('grades passage accurately for spoken Korean text', () {
+    test('assigns zero duration to trailing punctuation in buildSchedule', () {
+      const verses = [
+        VerseEntry(verseNum: 1, label: '테스트', text: '믿음, 소망.'),
+      ];
+      final sched = KaraokeEngine.buildSchedule(verses, 4000);
+      final commaSyl = sched.verses.first.words.first.syllables.last;
+      expect(commaSyl.char, ',');
+      expect(commaSyl.endMs - commaSyl.startMs, 0);
+      expect(sched.verses.first.words.last.endMs, closeTo(4000, 0.01));
+    });
+
+    test('recommends sensible duration based on syllable count', () {
+      final rec = KaraokeEngine.recommendedDurationSeconds(sampleVerses);
+      expect(rec, greaterThanOrEqualTo(15));
+      expect(rec % 5, 0);
+    });
+
+    test('strips Whisper non-speech bracket and paren artifacts', () {
+      expect(
+        KaraokeEngine.stripWhisperArtifacts('[음악] 그러므로 이제 (박수) 그리스도 [BLANK_AUDIO]'),
+        '그러므로 이제 그리스도',
+      );
+    });
+
+    test('grades passage accurately for spoken Korean text with word indices', () {
       final spoken =
           '그러므로 이제 그리스도 예수 안에 있는 자에게는 결코 정죄함이 없나니 이는 그리스도 예수 안에 있는 생명의 성령의 법이 죄와 사망의 법에서 너를 해방하였음이라';
       final report = KaraokeEngine.gradePassage(
@@ -58,6 +185,122 @@ void main() {
       );
       expect(report.passedCount, 2);
       expect(report.overallAccuracy, greaterThanOrEqualTo(0.95));
+      expect(report.results.first.isWordMatched(0), isTrue);
+      expect(report.results.first.wordTokens.length, 10);
+    });
+
+    test('tolerates Korean spacing diffs and minor jamo STT confusion', () {
+      final spoken =
+          '그러므로이제 그리스도예수 안에있는 자에게는 결코 정제함이 없나니 이는 그리스도 예수 안에 있는 생명의 성령의 법이 죄와 사망의 법에서 너를 해방하였습니다';
+      final report = KaraokeEngine.gradePassage(
+        sampleVerses,
+        spoken,
+        elapsedSeconds: 15,
+      );
+      expect(report.passedCount, 2);
+      expect(report.overallAccuracy, greaterThanOrEqualTo(0.90));
+    });
+
+    test('does not jump cursor far ahead on 1-syllable word and resyncs skipped verse', () {
+      const verses = [
+        VerseEntry(
+          verseNum: 1,
+          label: '1절',
+          text: '이 말씀은 전혀 말하지 않은 구절입니다',
+        ),
+        VerseEntry(
+          verseNum: 2,
+          label: '2절',
+          text: '이는 그리스도 예수 안에 있는 생명의 성령의 법이 죄와 사망의 법에서 너를 해방하였음이라',
+        ),
+      ];
+      // Spoken skips verse 1 completely and starts directly at verse 2.
+      const spoken =
+          '이는 그리스도 예수 안에 있는 생명의 성령의 법이 죄와 사망의 법에서 너를 해방하였음이라';
+      final report =
+          KaraokeEngine.gradePassage(verses, spoken, elapsedSeconds: 10);
+      expect(report.results[0].passed, isFalse);
+      expect(report.results[0].matchedWords, 0);
+      expect(report.results[1].passed, isTrue);
+      expect(report.results[1].accuracy, 1.0);
+    });
+
+    test('returns 0 accuracy for silence or Whisper artifact-only transcript', () {
+      final report = KaraokeEngine.gradePassage(
+        sampleVerses,
+        '[음악] (박수)',
+        elapsedSeconds: 5,
+      );
+      expect(report.overallAccuracy, 0);
+      expect(report.passedCount, 0);
+      expect(report.spokenTranscript, isEmpty);
+    });
+
+    test('handles long multi-part training lessons over 120 chars', () {
+      const verses = [
+        VerseEntry(
+          verseNum: 1,
+          label: '1과',
+          text:
+              '네가 만일 네 입으로 예수를 주로 시인하며 또 하나님께서 그를 죽은 자 가운데서 살리신 것을 네 마음에 믿으면 구원을 받으리라 사람이 마음으로 믿어 의에 이르고 입으로 시인하여 구원에 이르느니라 / 시몬 베드로가 대답하여 이르되 주는 그리스도시요 살아 계신 하나님의 아들이시니이다',
+        ),
+        VerseEntry(
+          verseNum: 2,
+          label: '2과',
+          text:
+              '그러므로 우리는 긍휼하심을 받고 때를 따라 돕는 은혜를 얻기 위하여 은혜의 보좌 앞에 담대히 나아갈 것이니라',
+        ),
+      ];
+      final spoken = '${verses[0].text.replaceAll(' / ', ' ')} ${verses[1].text}';
+      final report =
+          KaraokeEngine.gradePassage(verses, spoken, elapsedSeconds: 45);
+      expect(report.passedCount, 2);
+      expect(report.overallAccuracy, greaterThanOrEqualTo(0.95));
+    });
+  });
+
+  group('WindowsWhisperService.isWavSilent', () {
+    test('detects pure silence and short WAV buffers', () {
+      final silent = _buildPcmWav(List<int>.filled(3200, 0));
+      expect(WindowsWhisperService.isWavSilent(silent), isTrue);
+
+      final tooShort = _buildPcmWav(List<int>.filled(400, 10000));
+      expect(WindowsWhisperService.isWavSilent(tooShort), isTrue);
+    });
+
+    test('detects non-silent audio even with extra RIFF subchunk', () {
+      final loudSamples = List<int>.generate(3200, (i) => i.isEven ? 6000 : -6000);
+      final wav = _buildPcmWav(loudSamples, extraChunk: true);
+      expect(WindowsWhisperService.isWavSilent(wav), isFalse);
+    });
+  });
+
+  group('SettingsStore & AppController', () {
+    test('migrates legacy romans8 key and persists best accuracy', () async {
+      SharedPreferences.setMockInitialValues({
+        'bookKey': 'romans8',
+        'verseBestAccuracy': '{"romans-8:1":88}',
+      });
+      final store = SettingsStore();
+      final loaded = await store.load();
+      expect(loaded.bookKey, AppSettings.defaultBookKey);
+      expect(loaded.verseBestAccuracy['romans-8:1'], 88);
+    });
+
+    test('tracks bookmarks across books and updates only higher accuracy', () async {
+      SharedPreferences.setMockInitialValues({});
+      final ctrl = AppController(repository: _FakeRepo());
+      await ctrl.init();
+
+      await ctrl.toggleBookmark('romans-8', 1);
+      await ctrl.toggleBookmark('psalms-1', 1);
+      expect(ctrl.bookmarkedEntries.length, 2);
+
+      await ctrl.recordVerseAccuracy('romans-8', 1, 0.85);
+      expect(ctrl.bestAccuracyFor('romans-8', 1), 85);
+      await ctrl.recordVerseAccuracy('romans-8', 1, 0.60);
+      expect(ctrl.bestAccuracyFor('romans-8', 1), 85);
+      expect(ctrl.masteredCountFor(ctrl.selectedVerses), 1);
     });
   });
 }
