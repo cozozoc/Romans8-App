@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_theme.dart';
 
-/// Tactile 5-step connected difficulty track for Lv.1..Lv.5 blank ratios.
+/// Tactile 6-step connected difficulty track for Lv.0..Lv.5 blank ratios.
 class LevelTrack extends StatelessWidget {
   final int level;
   final ValueChanged<int> onChanged;
@@ -28,7 +28,7 @@ class LevelTrack extends StatelessWidget {
       ),
       child: Row(
         children: [
-          for (int lv = 1; lv <= 5; lv++)
+          for (int lv = 0; lv <= 5; lv++)
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -36,7 +36,10 @@ class LevelTrack extends StatelessWidget {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
-                  padding: EdgeInsets.symmetric(vertical: compact ? 7 : 9),
+                  padding: EdgeInsets.symmetric(
+                    vertical: compact ? 7 : 9,
+                    horizontal: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: lv == level
                         ? p.accent
@@ -50,8 +53,10 @@ class LevelTrack extends StatelessWidget {
                     children: [
                       Text(
                         'Lv.$lv',
+                        maxLines: 1,
+                        softWrap: false,
                         style: TextStyle(
-                          fontSize: compact ? 12 : 12.5,
+                          fontSize: compact ? 11.5 : 12,
                           fontWeight:
                               lv == level ? FontWeight.w800 : FontWeight.w700,
                           color: lv == level
@@ -63,7 +68,9 @@ class LevelTrack extends StatelessWidget {
                       if (showPercent) ...[
                         const SizedBox(height: 1),
                         Text(
-                          '${lv * 20}%',
+                          lv == 0 ? '전체' : '${lv * 20}%',
+                          maxLines: 1,
+                          softWrap: false,
                           style: TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w600,

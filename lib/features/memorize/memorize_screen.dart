@@ -54,6 +54,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
   String _blankFeedback = '';
   double? _blankAccuracy;
   bool _usedRevealBeforeComplete = false;
+  late final List<GlobalKey> _stripKeys;
 
   List<VerseEntry> get _verses =>
       widget.overrideVerses ?? widget.controller.selectedVerses;
@@ -67,6 +68,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
     _blankLevel = widget.controller.settings.blankLevel;
     _inputMode = widget.controller.settings.practiceInputMode;
     _keyboardFull = _blankLevel == 5;
+    _stripKeys = List.generate(_verses.length, (_) => GlobalKey());
   }
 
   @override
@@ -329,6 +331,21 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
     }
   }
 
+  void _scrollStripToActive() {
+    if (_idx < 0 || _idx >= _stripKeys.length) return;
+    final ctx = _stripKeys[_idx].currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  String _levelSummary(int lv) => lv == 0 ? 'Lv.0 · 전체 보기' : 'Lv.$lv · ${lv * 20}%';
+
   void _goTo(int nextIdx) {
     if (nextIdx < 0 || nextIdx >= _verses.length || _processing) return;
     _stopSpeaking();
@@ -344,6 +361,9 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
       _lastResult = null;
       _resetKeyboardState();
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scrollStripToActive();
+    });
   }
 
   void _setBlankLevel(int lv) {
@@ -357,6 +377,214 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
     });
     final s = widget.controller.settings;
     widget.controller.updateSettings(s.copyWith(blankLevel: lv));
+  }
+
+  Future<void> _showSettingsSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, sheetSetState) {
+            final p = ctx.palette;
+            final isKb = _inputMode == PracticeInputMode.keyboard;
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.tune_rounded, size: 19, color: p.accent),
+                        const SizedBox(width: 8),
+                        Text(
+                          '연습 설정',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: p.ink,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+
+                    // Section 1: Input mode
+                    Text(
+                      '입력 방식',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: p.inkMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    PillSegment<PracticeInputMode>(
+                      value: _inputMode,
+                      onChanged: (mode) {
+                        _setInputMode(mode);
+                        sheetSetState(() {});
+                      },
+                      options: const [
+                        PillSegmentOption(
+                          value: PracticeInputMode.voice,
+                          label: '음성 인식',
+                          icon: Icons.mic_rounded,
+                        ),
+                        PillSegmentOption(
+                          value: PracticeInputMode.keyboard,
+                          label: '키보드 입력',
+                          icon: Icons.keyboard_rounded,
+                        ),
+                      ],
+                    ),
+                    if (isKb) ...[
+                      const SizedBox(height: 10),
+                      if (_blankLevel == 0)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.accentSoft,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            'Lv.0에서는 말씀 전체를 보며 따라쓰기(전체 입력)로 연습합니다.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: p.accent,
+                            ),
+                          ),
+                        )
+                      else ...[
+                        PillSegment<bool>(
+                          height: 38,
+                          value: _keyboardFull,
+                          onChanged: (full) {
+                            _setKeyboardFull(full);
+                            sheetSetState(() {});
+                          },
+                          options: const [
+                            PillSegmentOption(
+                              value: false,
+                              label: '빈칸 입력',
+                            ),
+                            PillSegmentOption(
+                              value: true,
+                              label: '전체 입력',
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _keyboardFull
+                              ? '구절 전체를 입력하고 Ctrl+Enter 또는 채점 버튼으로 확인합니다.'
+                              : '빈칸 단어만 Enter로 하나씩 채웁니다.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: p.inkFaint,
+                          ),
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: 20),
+
+                    // Section 2: Difficulty
+                    Row(
+                      children: [
+                        Text(
+                          '빈칸 난이도',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: p.inkMuted,
+                          ),
+                        ),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.accentSoft,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            _levelSummary(_blankLevel),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: p.accent,
+                              fontFeatures: AppTheme.tabular,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    LevelTrack(
+                      level: _blankLevel,
+                      showPercent: true,
+                      onChanged: (lv) {
+                        _setBlankLevel(lv);
+                        sheetSetState(() {});
+                      },
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Section 3: Helper toggle
+                    Material(
+                      color: p.recessed,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: p.border),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: SwitchListTile(
+                        dense: true,
+                        title: Text(
+                          '초성 힌트',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: _blankLevel == 0 ? p.inkFaint : p.ink,
+                          ),
+                        ),
+                        subtitle: Text(
+                          _blankLevel == 0
+                              ? 'Lv.1 이상에서 사용할 수 있습니다.'
+                              : '빈칸 안에 단어의 첫 자음을 표시합니다.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: p.inkMuted,
+                          ),
+                        ),
+                        value: _blankLevel > 0 && _showChoseong,
+                        onChanged: _blankLevel == 0
+                            ? null
+                            : (val) {
+                                setState(() => _showChoseong = val);
+                                sheetSetState(() {});
+                              },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _showVersePicker() async {
@@ -750,7 +978,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                   children: [
                     Flexible(
                       child: Text(
-                        widget.titleOverride ?? cur.label,
+                        widget.titleOverride ?? book.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -762,11 +990,13 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      '${_idx + 1}/${_verses.length}',
+                      widget.overrideVerses != null
+                          ? '${_idx + 1}/${_verses.length}'
+                          : '${cur.verseNum}${book.itemUnit} (${_idx + 1}/${_verses.length})',
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: p.inkMuted,
+                        fontWeight: FontWeight.w800,
+                        color: p.gold,
                         fontFeatures: AppTheme.tabular,
                       ),
                     ),
@@ -793,7 +1023,15 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                   color: bookmarked ? p.gold : p.inkMuted,
                 ),
               ),
-              const SizedBox(width: 6),
+              IconButton(
+                tooltip: '연습 설정',
+                onPressed: _processing ? null : _showSettingsSheet,
+                icon: Icon(
+                  Icons.tune_rounded,
+                  color: p.ink,
+                ),
+              ),
+              const SizedBox(width: 4),
             ],
             bottom: PreferredSize(
               preferredSize: const Size.fromHeight(3),
@@ -818,10 +1056,16 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                 constraints: const BoxConstraints(maxWidth: 820),
                 child: Column(
                   children: [
+                    if (_verses.length > 1) _buildVerseStrip(p, book),
                     // Sanctuary Scripture Stage
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          _verses.length > 1 ? 6 : 16,
+                          16,
+                          10,
+                        ),
                         child: Container(
                           width: double.infinity,
                           decoration: BoxDecoration(
@@ -833,105 +1077,155 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(28),
                             child: SingleChildScrollView(
-                              padding: const EdgeInsets.fromLTRB(26, 22, 26, 30),
+                              padding: const EdgeInsets.fromLTRB(26, 20, 26, 28),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  // Eyebrow row
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
+                                  // Prominent verse header + minimal actions
+                                  Row(
                                     crossAxisAlignment:
-                                        WrapCrossAlignment.center,
+                                        CrossAxisAlignment.center,
                                     children: [
-                                      Text(
-                                        cur.label,
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: p.accent,
-                                          letterSpacing: -0.1,
+                                      Expanded(
+                                        child: Wrap(
+                                          spacing: 8,
+                                          runSpacing: 6,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 12,
+                                                vertical: 5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: p.goldSoft,
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                border: Border.all(
+                                                  color: p.gold
+                                                      .withValues(alpha: 0.45),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                widget.overrideVerses != null
+                                                    ? cur.label
+                                                    : '${cur.verseNum}${book.itemUnit}',
+                                                style: TextStyle(
+                                                  fontSize:
+                                                      widget.overrideVerses !=
+                                                              null
+                                                          ? 14
+                                                          : 19,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: p.gold,
+                                                  fontFeatures:
+                                                      AppTheme.tabular,
+                                                ),
+                                              ),
+                                            ),
+                                            if (widget.overrideVerses == null)
+                                              Text(
+                                                book.name,
+                                                style: TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: p.inkMuted,
+                                                ),
+                                              ),
+                                            if (bestPct != null)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 3),
+                                                decoration: BoxDecoration(
+                                                  color: bestPct >=
+                                                          AppController
+                                                              .masteryThresholdPct
+                                                      ? p.successSoft
+                                                      : p.recessed,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          999),
+                                                ),
+                                                child: Text(
+                                                  '최고 $bestPct%',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: bestPct >=
+                                                            AppController
+                                                                .masteryThresholdPct
+                                                        ? p.success
+                                                        : p.inkMuted,
+                                                    fontFeatures:
+                                                        AppTheme.tabular,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                       ),
-                                      if (bestPct != null)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 9, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: bestPct >=
-                                                    AppController
-                                                        .masteryThresholdPct
-                                                ? p.successSoft
-                                                : p.recessed,
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                          ),
-                                          child: Text(
-                                            '최고 $bestPct%',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w800,
-                                              color: bestPct >=
-                                                      AppController
-                                                          .masteryThresholdPct
-                                                  ? p.success
-                                                  : p.inkMuted,
-                                              fontFeatures: AppTheme.tabular,
+                                      const SizedBox(width: 8),
+                                      if (blanks.isNotEmpty) ...[
+                                        InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          onTap: () => setState(() {
+                                            final nextReveal = !_revealAll;
+                                            _revealAll = nextReveal;
+                                            if (nextReveal &&
+                                                isKeyboard &&
+                                                _lastResult == null &&
+                                                _blankAccuracy == null) {
+                                              _usedRevealBeforeComplete = true;
+                                            }
+                                          }),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 5.5),
+                                            decoration: BoxDecoration(
+                                              color: _revealAll
+                                                  ? p.accentSoft
+                                                  : p.recessed,
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
                                             ),
-                                          ),
-                                        ),
-                                      const SizedBox(width: 4),
-                                      InkWell(
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                        onTap: () => setState(() {
-                                          final nextReveal = !_revealAll;
-                                          _revealAll = nextReveal;
-                                          if (nextReveal &&
-                                              isKeyboard &&
-                                              _lastResult == null &&
-                                              _blankAccuracy == null) {
-                                            _usedRevealBeforeComplete = true;
-                                          }
-                                        }),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 10, vertical: 4.5),
-                                          decoration: BoxDecoration(
-                                            color: _revealAll
-                                                ? p.accentSoft
-                                                : p.recessed,
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                _revealAll
-                                                    ? Icons
-                                                        .visibility_off_rounded
-                                                    : Icons.visibility_rounded,
-                                                size: 14,
-                                                color: _revealAll
-                                                    ? p.accent
-                                                    : p.inkMuted,
-                                              ),
-                                              const SizedBox(width: 5),
-                                              Text(
-                                                _revealAll ? '빈칸 가리기' : '정답 보기',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w700,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  _revealAll
+                                                      ? Icons
+                                                          .visibility_off_rounded
+                                                      : Icons
+                                                          .visibility_rounded,
+                                                  size: 14,
                                                   color: _revealAll
                                                       ? p.accent
                                                       : p.inkMuted,
                                                 ),
-                                              ),
-                                            ],
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  _revealAll
+                                                      ? '빈칸 가리기'
+                                                      : '정답 보기',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: _revealAll
+                                                        ? p.accent
+                                                        : p.inkMuted,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                      ),
+                                        const SizedBox(width: 6),
+                                      ],
                                       InkWell(
                                         borderRadius:
                                             BorderRadius.circular(999),
@@ -940,7 +1234,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                             : () => _toggleSpeak(cur),
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(
-                                              horizontal: 10, vertical: 4.5),
+                                              horizontal: 10, vertical: 5.5),
                                           decoration: BoxDecoration(
                                             color: _speaking
                                                 ? p.goldSoft
@@ -960,7 +1254,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                                     ? p.gold
                                                     : p.inkMuted,
                                               ),
-                                              const SizedBox(width: 5),
+                                              const SizedBox(width: 4),
                                               Text(
                                                 _speaking ? '정지' : '듣기',
                                                 style: TextStyle(
@@ -1197,16 +1491,18 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                     ),
                                   ],
 
-                                  if (!showGradeOverlay &&
-                                      !_revealAll &&
-                                      blanks.isNotEmpty) ...[
+                                  if (!showGradeOverlay && !_revealAll) ...[
                                     const SizedBox(height: 28),
                                     Text(
-                                      isBlankTyping
-                                          ? '빈칸을 누르거나 아래 입력창에 단어를 쓰고 Enter로 확인하세요.'
-                                          : (isKeyboard
-                                              ? '말씀 전체를 아래 입력창에 쓰고 Ctrl+Enter 또는 채점 버튼을 누르세요.'
-                                              : '빈칸을 눌러 확인하고, 다시 눌러 가릴 수 있습니다.'),
+                                      blanks.isEmpty
+                                          ? (isKeyboard
+                                              ? 'Lv.0 · 말씀을 보며 아래 입력창에 따라 써 보세요 (Ctrl+Enter 채점).'
+                                              : 'Lv.0 · 말씀 전체를 보며 소리내어 암송해 보세요.')
+                                          : (isBlankTyping
+                                              ? '빈칸을 누르거나 아래 입력창에 단어를 쓰고 Enter로 확인하세요.'
+                                              : (isKeyboard
+                                                  ? '말씀 전체를 아래 입력창에 쓰고 Ctrl+Enter 또는 채점 버튼을 누르세요.'
+                                                  : '빈칸을 눌러 확인하고, 다시 눌러 가릴 수 있습니다.')),
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: p.inkFaint,
@@ -1349,78 +1645,106 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                           : const SizedBox.shrink(),
                     ),
 
-                    // Floating Bottom Study Dock
+                    // Floating Bottom Study Dock (compact 2-row layout)
                     Container(
                       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
                       decoration: BoxDecoration(
                         color: p.surface,
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(22),
                         border: Border.all(color: p.border),
                         boxShadow: p.dockShadow,
                       ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          PillSegment<PracticeInputMode>(
-                            height: 38,
-                            value: _inputMode,
-                            onChanged: _setInputMode,
-                            options: const [
-                              PillSegmentOption(
-                                value: PracticeInputMode.voice,
-                                label: '음성',
-                                icon: Icons.mic_rounded,
+                          // Row 1: calm config summary chip + 1-tap quick toggles
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap:
+                                        _processing ? null : _showSettingsSheet,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: p.recessed,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: p.border),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.tune_rounded,
+                                            size: 13.5,
+                                            color: p.accent,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Flexible(
+                                            child: Text(
+                                              isKeyboard
+                                                  ? (_blankLevel == 0
+                                                      ? 'Lv.0 전체 · 따라쓰기'
+                                                      : 'Lv.$_blankLevel · ${_keyboardFull ? '전체 입력' : '빈칸 입력'}')
+                                                  : (_blankLevel == 0
+                                                      ? 'Lv.0 · 전체 보기'
+                                                      : 'Lv.$_blankLevel · ${_blankLevel * 20}%'),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w800,
+                                                color: p.ink,
+                                                fontFeatures: AppTheme.tabular,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
-                              PillSegmentOption(
-                                value: PracticeInputMode.keyboard,
-                                label: '키보드',
-                                icon: Icons.keyboard_rounded,
+                              if (_blankLevel > 0) ...[
+                                const SizedBox(width: 6),
+                                _dockQuickChip(
+                                  p,
+                                  label: '초성',
+                                  active: _showChoseong,
+                                  activeColor: p.gold,
+                                  activeBg: p.goldSoft,
+                                  onTap: () => setState(
+                                    () => _showChoseong = !_showChoseong,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(width: 6),
+                              _dockQuickChip(
+                                p,
+                                icon: isKeyboard
+                                    ? Icons.mic_rounded
+                                    : Icons.keyboard_rounded,
+                                label: isKeyboard ? '음성' : '키보드',
+                                active: false,
+                                activeColor: p.accent,
+                                activeBg: p.accentSoft,
+                                onTap: () => _setInputMode(
+                                  isKeyboard
+                                      ? PracticeInputMode.voice
+                                      : PracticeInputMode.keyboard,
+                                ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: LevelTrack(
-                                  level: _blankLevel,
-                                  compact: true,
-                                  onChanged: _setBlankLevel,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              GestureDetector(
-                                onTap: () => setState(
-                                    () => _showChoseong = !_showChoseong),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 180),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 13, vertical: 10),
-                                  decoration: BoxDecoration(
-                                    color: _showChoseong
-                                        ? p.goldSoft
-                                        : p.recessed,
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: _showChoseong
-                                          ? p.gold.withValues(alpha: 0.55)
-                                          : p.border,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    '초성 힌트',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: _showChoseong ? p.gold : p.inkMuted,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
+                          // Row 2: primary practice control
                           if (!isKeyboard)
                             Row(
                               children: [
@@ -1502,7 +1826,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                   ],
                                 ],
                               )
-                            else
+                            else ...[
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
@@ -1594,8 +1918,9 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                               ),
                                               decoration: InputDecoration(
                                                 isDense: true,
-                                                hintText:
-                                                    '말씀 전체를 입력해 보세요… (Ctrl+Enter)',
+                                                hintText: _blankLevel == 0
+                                                    ? '말씀을 따라 입력해 보세요… (Ctrl+Enter)'
+                                                    : '말씀 전체를 입력해 보세요… (Ctrl+Enter)',
                                                 hintStyle: TextStyle(
                                                   fontSize: 13.5,
                                                   color: p.inkFaint,
@@ -1658,71 +1983,52 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                   ),
                                 ],
                               ),
-                            const SizedBox(height: 10),
-                            Row(
-                              children: [
-                                _navCircle(
-                                  p,
-                                  tooltip: '이전 구절',
-                                  icon: Icons.chevron_left_rounded,
-                                  onTap: _idx > 0 && !_processing
-                                      ? () => _goTo(_idx - 1)
-                                      : null,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Wrap(
-                                    alignment: WrapAlignment.center,
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    children: [
-                                      _subModeChip(
-                                        p,
-                                        label: '빈칸 입력',
-                                        selected: !_keyboardFull,
-                                        onTap: () => _setKeyboardFull(false),
-                                      ),
-                                      _subModeChip(
-                                        p,
-                                        label: '전체 입력',
-                                        selected: _keyboardFull,
-                                        onTap: () => _setKeyboardFull(true),
-                                      ),
-                                      if (isBlankTyping &&
-                                          _blankAccuracy == null &&
-                                          blankList.length -
-                                                  _solvedBlanks.length >
-                                              1)
-                                        _subModeChip(
-                                          p,
-                                          label: '건너뛰기',
-                                          selected: false,
-                                          onTap: () =>
-                                              _skipBlankWord(blankList),
-                                        )
-                                      else if (!isBlankTyping &&
-                                          _lastResult != null)
-                                        _subModeChip(
-                                          p,
-                                          label: '다시 쓰기',
-                                          selected: false,
-                                          onTap: _retryKeyboardVerse,
-                                        ),
-                                    ],
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  _textNavButton(
+                                    p,
+                                    icon: Icons.chevron_left_rounded,
+                                    label: '이전',
+                                    trailingIcon: false,
+                                    onTap: _idx > 0 && !_processing
+                                        ? () => _goTo(_idx - 1)
+                                        : null,
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                _navCircle(
-                                  p,
-                                  tooltip: '다음 구절',
-                                  icon: Icons.chevron_right_rounded,
-                                  onTap:
-                                      _idx < _verses.length - 1 && !_processing
-                                          ? () => _goTo(_idx + 1)
-                                          : null,
-                                ),
-                              ],
-                            ),
+                                  const Spacer(),
+                                  if (isBlankTyping &&
+                                      _blankAccuracy == null &&
+                                      blankList.length - _solvedBlanks.length >
+                                          1)
+                                    _textNavButton(
+                                      p,
+                                      label: '빈칸 건너뛰기',
+                                      trailingIcon: false,
+                                      onTap: () => _skipBlankWord(blankList),
+                                    )
+                                  else if (!isBlankTyping &&
+                                      _lastResult != null)
+                                    _textNavButton(
+                                      p,
+                                      icon: Icons.refresh_rounded,
+                                      label: '다시 쓰기',
+                                      trailingIcon: false,
+                                      onTap: _retryKeyboardVerse,
+                                    ),
+                                  const Spacer(),
+                                  _textNavButton(
+                                    p,
+                                    icon: Icons.chevron_right_rounded,
+                                    label: '다음',
+                                    trailingIcon: true,
+                                    onTap: _idx < _verses.length - 1 &&
+                                            !_processing
+                                        ? () => _goTo(_idx + 1)
+                                        : null,
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
                         ],
                       ),
@@ -1737,33 +2043,176 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
     );
   }
 
-  Widget _subModeChip(
+  Widget _buildVerseStrip(AppPalette p, BibleBook book) {
+    return SizedBox(
+      height: 46,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: Row(
+          children: [
+            for (int i = 0; i < _verses.length; i++) ...[
+              Builder(
+                builder: (_) {
+                  final v = _verses[i];
+                  final bk = _bookKeyFor(v);
+                  final best =
+                      widget.controller.bestAccuracyFor(bk, v.verseNum);
+                  final mastered =
+                      best != null && best >= AppController.masteryThresholdPct;
+                  final isCurrent = i == _idx;
+                  final pillText = widget.overrideVerses != null
+                      ? '${i + 1}'
+                      : '${v.verseNum}${book.itemUnit}';
+                  return GestureDetector(
+                    key: _stripKeys[i],
+                    onTap: _processing ? null : () => _goTo(i),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      margin: EdgeInsets.only(
+                        right: i == _verses.length - 1 ? 0 : 6,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isCurrent
+                            ? p.accent
+                            : (mastered ? p.successSoft : p.surface),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: isCurrent
+                              ? p.accent
+                              : (mastered
+                                  ? p.success.withValues(alpha: 0.45)
+                                  : p.border),
+                        ),
+                        boxShadow: isCurrent
+                            ? [
+                                BoxShadow(
+                                  color: p.accent.withValues(alpha: 0.2),
+                                  blurRadius: 6,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            pillText,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight:
+                                  isCurrent ? FontWeight.w800 : FontWeight.w700,
+                              color: isCurrent
+                                  ? Theme.of(context).colorScheme.onPrimary
+                                  : (mastered ? p.success : p.inkMuted),
+                              fontFeatures: AppTheme.tabular,
+                            ),
+                          ),
+                          if (mastered && !isCurrent) ...[
+                            const SizedBox(width: 3),
+                            Icon(
+                              Icons.check_rounded,
+                              size: 12,
+                              color: p.success,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dockQuickChip(
     AppPalette p, {
+    IconData? icon,
     required String label,
-    required bool selected,
+    required bool active,
+    required Color activeColor,
+    required Color activeBg,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5.5),
         decoration: BoxDecoration(
-          color: selected ? p.accentSoft : p.recessed,
+          color: active ? activeBg : p.recessed,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: selected ? p.accent.withValues(alpha: 0.45) : p.border,
+            color: active ? activeColor.withValues(alpha: 0.5) : p.border,
           ),
         ),
-        child: Text(
-          label,
-          maxLines: 1,
-          softWrap: false,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: selected ? p.accent : p.inkMuted,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 13.5, color: active ? activeColor : p.inkMuted),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: active ? activeColor : p.inkMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _textNavButton(
+    AppPalette p, {
+    IconData? icon,
+    required String label,
+    required bool trailingIcon,
+    required VoidCallback? onTap,
+  }) {
+    final fg = onTap == null ? p.inkFaint.withValues(alpha: 0.55) : p.inkMuted;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null && !trailingIcon) ...[
+              Icon(icon, size: 16, color: fg),
+              const SizedBox(width: 2),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
+            ),
+            if (icon != null && trailingIcon) ...[
+              const SizedBox(width: 2),
+              Icon(icon, size: 16, color: fg),
+            ],
+          ],
         ),
       ),
     );

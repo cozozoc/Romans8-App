@@ -100,10 +100,12 @@ void main() {
       );
       expect(words.length, 10);
 
+      final lv0 = BlankEngine.pickBlankIndices(words, 0, seedOffset: 1);
       final lv1 = BlankEngine.pickBlankIndices(words, 1, seedOffset: 1);
       final lv3 = BlankEngine.pickBlankIndices(words, 3, seedOffset: 1);
       final lv5 = BlankEngine.pickBlankIndices(words, 5, seedOffset: 1);
 
+      expect(lv0, isEmpty);
       expect(lv1.length, 2);
       expect(lv3.length, 6);
       expect(lv5.length, 10);
@@ -320,11 +322,13 @@ void main() {
       expect(loaded.ttsVoiceName, 'Microsoft Heami - Korean');
 
       await store.save(loaded.copyWith(
+        blankLevel: 0,
         ttsRepeatCount: 0,
         ttsSpeed: 2.5,
         practiceInputMode: PracticeInputMode.keyboard,
       ));
       final reloaded = await store.load();
+      expect(reloaded.blankLevel, 0);
       expect(reloaded.ttsRepeatCount, 0);
       expect(reloaded.ttsSpeed, 1.6);
       expect(reloaded.practiceInputMode, PracticeInputMode.keyboard);

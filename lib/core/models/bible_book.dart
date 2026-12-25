@@ -108,7 +108,7 @@ class AppSettings {
   final String bookKey;
   final int startVerse;
   final int endVerse;
-  final int blankLevel; // 1..5
+  final int blankLevel; // 0..5 (0 = full text visible)
   final int timedMinutes;
   final int timedSeconds;
   final TimedDisplayMode timedDisplayMode;
