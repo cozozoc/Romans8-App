@@ -2,6 +2,8 @@ enum TimedDisplayMode { full, blanks }
 
 enum TimedViewMode { single, cumulative }
 
+enum PracticeInputMode { voice, keyboard }
+
 class VerseEntry {
   final String bookKey;
   final int verseNum;
@@ -117,6 +119,7 @@ class AppSettings {
   final int ttsRepeatCount; // 1, 3, or 0 (infinite loop per verse)
   final bool ttsReadLabel;
   final String ttsVoiceName;
+  final PracticeInputMode practiceInputMode;
 
   const AppSettings({
     this.darkMode = false,
@@ -134,6 +137,7 @@ class AppSettings {
     this.ttsRepeatCount = 1,
     this.ttsReadLabel = false,
     this.ttsVoiceName = '',
+    this.practiceInputMode = PracticeInputMode.voice,
   });
 
   int get timedTotalSeconds {
@@ -157,6 +161,7 @@ class AppSettings {
     int? ttsRepeatCount,
     bool? ttsReadLabel,
     String? ttsVoiceName,
+    PracticeInputMode? practiceInputMode,
   }) {
     return AppSettings(
       darkMode: darkMode ?? this.darkMode,
@@ -174,6 +179,7 @@ class AppSettings {
       ttsRepeatCount: ttsRepeatCount ?? this.ttsRepeatCount,
       ttsReadLabel: ttsReadLabel ?? this.ttsReadLabel,
       ttsVoiceName: ttsVoiceName ?? this.ttsVoiceName,
+      practiceInputMode: practiceInputMode ?? this.practiceInputMode,
     );
   }
 }

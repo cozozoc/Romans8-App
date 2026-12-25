@@ -18,11 +18,13 @@ class SettingsStore {
   static const _kTtsRepeat = 'ttsRepeatCount';
   static const _kTtsReadLabel = 'ttsReadLabel';
   static const _kTtsVoice = 'ttsVoiceName';
+  static const _kPracticeInput = 'practiceInputMode';
 
   Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
     final dispStr = prefs.getString(_kDisplay) ?? 'full';
     final viewStr = prefs.getString(_kView) ?? 'cumulative';
+    final inputStr = prefs.getString(_kPracticeInput) ?? 'voice';
     final storedBook = prefs.getString(_kBook) ?? AppSettings.defaultBookKey;
     final normalizedBook =
         storedBook == 'romans8' ? AppSettings.defaultBookKey : storedBook;
@@ -66,6 +68,9 @@ class SettingsStore {
       ttsRepeatCount: validRepeat,
       ttsReadLabel: prefs.getBool(_kTtsReadLabel) ?? false,
       ttsVoiceName: prefs.getString(_kTtsVoice) ?? '',
+      practiceInputMode: inputStr == 'keyboard'
+          ? PracticeInputMode.keyboard
+          : PracticeInputMode.voice,
     );
   }
 
@@ -92,5 +97,9 @@ class SettingsStore {
     await prefs.setInt(_kTtsRepeat, s.ttsRepeatCount);
     await prefs.setBool(_kTtsReadLabel, s.ttsReadLabel);
     await prefs.setString(_kTtsVoice, s.ttsVoiceName);
+    await prefs.setString(
+      _kPracticeInput,
+      s.practiceInputMode == PracticeInputMode.keyboard ? 'keyboard' : 'voice',
+    );
   }
 }

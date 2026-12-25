@@ -9,6 +9,7 @@ import '../../core/state/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/level_track.dart';
 import '../../core/widgets/mic_pulse_button.dart';
+import '../../core/widgets/pill_segment.dart';
 
 class MemorizeScreen extends StatefulWidget {
   final AppController controller;
@@ -29,6 +30,8 @@ class MemorizeScreen extends StatefulWidget {
 class _MemorizeScreenState extends State<MemorizeScreen> {
   final SpeechService _speech = SpeechService();
   final TtsService _tts = TtsService();
+  final TextEditingController _typingCtrl = TextEditingController();
+  final FocusNode _typingFocus = FocusNode();
   int _idx = 0;
   bool _revealAll = false;
   bool _showChoseong = false;
@@ -42,6 +45,15 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
   String _spoken = '';
   VerseGradeResult? _lastResult;
   late int _blankLevel;
+  late PracticeInputMode _inputMode;
+  late bool _keyboardFull;
+  int _activeBlankIdx = 0;
+  final Map<int, String> _solvedBlanks = {};
+  final Set<int> _missedBlankAttempts = {};
+  bool _activeBlankError = false;
+  String _blankFeedback = '';
+  double? _blankAccuracy;
+  bool _usedRevealBeforeComplete = false;
 
   List<VerseEntry> get _verses =>
       widget.overrideVerses ?? widget.controller.selectedVerses;
@@ -53,6 +65,8 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
   void initState() {
     super.initState();
     _blankLevel = widget.controller.settings.blankLevel;
+    _inputMode = widget.controller.settings.practiceInputMode;
+    _keyboardFull = _blankLevel == 5;
   }
 
   @override
@@ -61,7 +75,202 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
     _tts.dispose();
     _speech.cancel();
     _speech.dispose();
+    _typingCtrl.dispose();
+    _typingFocus.dispose();
     super.dispose();
+  }
+
+  void _resetKeyboardState() {
+    _activeBlankIdx = 0;
+    _solvedBlanks.clear();
+    _missedBlankAttempts.clear();
+    _activeBlankError = false;
+    _blankFeedback = '';
+    _blankAccuracy = null;
+    _usedRevealBeforeComplete = false;
+    _typingCtrl.clear();
+  }
+
+  void _setInputMode(PracticeInputMode mode) {
+    if (_inputMode == mode || _processing) return;
+    _stopSpeaking();
+    if (_listening) {
+      _speech.stop();
+    }
+    if (mode == PracticeInputMode.voice) {
+      _typingFocus.unfocus();
+    }
+    setState(() {
+      _inputMode = mode;
+      _listening = false;
+      _statusMsg = '';
+      _downloadProgress = null;
+      _activeBlankError = false;
+      _blankFeedback = '';
+    });
+    final s = widget.controller.settings;
+    widget.controller.updateSettings(s.copyWith(practiceInputMode: mode));
+  }
+
+  void _setKeyboardFull(bool full) {
+    if (_keyboardFull == full) return;
+    setState(() {
+      _keyboardFull = full;
+      _resetKeyboardState();
+      _revealAll = false;
+      _lastResult = null;
+      _spoken = '';
+      _statusMsg = '';
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _inputMode == PracticeInputMode.keyboard) {
+        _typingFocus.requestFocus();
+      }
+    });
+  }
+
+  int _nextUnsolvedBlankPos(List<int> blankList, int startPos) {
+    if (blankList.isEmpty) return -1;
+    for (int step = 1; step <= blankList.length; step++) {
+      final cand = (startPos + step) % blankList.length;
+      if (!_solvedBlanks.containsKey(blankList[cand])) {
+        return cand;
+      }
+    }
+    return -1;
+  }
+
+  void _selectBlankWord(int wordIdx, List<int> blankList) {
+    final pos = blankList.indexOf(wordIdx);
+    if (pos == -1 || _solvedBlanks.containsKey(wordIdx)) return;
+    setState(() {
+      _activeBlankIdx = pos;
+      _activeBlankError = false;
+      _blankFeedback = '';
+      _typingCtrl.clear();
+    });
+    _typingFocus.requestFocus();
+  }
+
+  void _skipBlankWord(List<int> blankList) {
+    final nextPos = _nextUnsolvedBlankPos(blankList, _activeBlankIdx);
+    if (nextPos == -1 || nextPos == _activeBlankIdx) return;
+    setState(() {
+      _activeBlankIdx = nextPos;
+      _activeBlankError = false;
+      _blankFeedback = '';
+      _typingCtrl.clear();
+    });
+    _typingFocus.requestFocus();
+  }
+
+  void _submitBlankWord(
+    VerseEntry cur,
+    List<String> words,
+    List<int> blankList,
+  ) {
+    if (blankList.isEmpty || _blankAccuracy != null) return;
+    var pos = _activeBlankIdx.clamp(0, blankList.length - 1);
+    if (_solvedBlanks.containsKey(blankList[pos])) {
+      final next = _nextUnsolvedBlankPos(blankList, pos);
+      if (next == -1) return;
+      pos = next;
+    }
+    final targetWordIdx = blankList[pos];
+    final targetWord = words[targetWordIdx];
+    final typed = _typingCtrl.text.trim();
+    if (typed.isEmpty) return;
+
+    if (KaraokeEngine.isWordExactMatch(typed, targetWord)) {
+      _solvedBlanks[targetWordIdx] = targetWord;
+      final nextPos = _nextUnsolvedBlankPos(blankList, pos);
+      double? completedAcc;
+      String feedback;
+      if (nextPos == -1) {
+        final missedCount =
+            _missedBlankAttempts.intersection(blankList.toSet()).length;
+        final firstTryCorrect = (blankList.length - missedCount).clamp(
+          0,
+          blankList.length,
+        );
+        completedAcc = firstTryCorrect / blankList.length;
+        feedback =
+            '빈칸 완료! 첫 시도 $firstTryCorrect/${blankList.length} 정답 (${(completedAcc * 100).round()}%)';
+        if (!_usedRevealBeforeComplete) {
+          widget.controller.recordVerseAccuracy(
+            _bookKeyFor(cur),
+            cur.verseNum,
+            completedAcc,
+          );
+        }
+      } else {
+        feedback = '정답! 다음 빈칸을 입력해 주세요.';
+      }
+      setState(() {
+        _activeBlankError = false;
+        _typingCtrl.clear();
+        if (nextPos != -1) {
+          _activeBlankIdx = nextPos;
+        }
+        _blankAccuracy = completedAcc;
+        _blankFeedback = feedback;
+      });
+      if (nextPos != -1) {
+        _typingFocus.requestFocus();
+      }
+    } else {
+      setState(() {
+        _missedBlankAttempts.add(targetWordIdx);
+        _activeBlankError = true;
+        _blankFeedback = '다시 확인해 주세요: "$typed" (힌트는 초성 버튼)';
+        _typingCtrl.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _typingCtrl.text.length,
+        );
+      });
+      _typingFocus.requestFocus();
+    }
+  }
+
+  void _submitFullTyping(VerseEntry cur) {
+    final typed = _typingCtrl.text.trim();
+    if (typed.isEmpty) return;
+    final report = KaraokeEngine.gradePassage(
+      [cur],
+      typed,
+      elapsedSeconds: 0,
+      strict: true,
+    );
+    final grade = report.results.isNotEmpty ? report.results.first : null;
+    if (grade != null && !_usedRevealBeforeComplete) {
+      widget.controller.recordVerseAccuracy(
+        _bookKeyFor(cur),
+        cur.verseNum,
+        grade.accuracy,
+      );
+    }
+    setState(() {
+      _spoken = typed;
+      _lastResult = grade;
+      _statusMsg = '';
+      _blankFeedback = '';
+      _activeBlankError = false;
+      if (grade != null && grade.accuracy >= 0.78) {
+        _revealAll = true;
+      }
+    });
+  }
+
+  void _retryKeyboardVerse() {
+    setState(() {
+      _resetKeyboardState();
+      _revealAll = false;
+      _revealedWords.clear();
+      _lastResult = null;
+      _spoken = '';
+      _statusMsg = '';
+    });
+    _typingFocus.requestFocus();
   }
 
   void _stopSpeaking() {
@@ -133,6 +342,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
       _downloadProgress = null;
       _spoken = '';
       _lastResult = null;
+      _resetKeyboardState();
     });
   }
 
@@ -141,6 +351,9 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
       _blankLevel = lv;
       _revealedWords.clear();
       _revealAll = false;
+      _lastResult = null;
+      _spoken = '';
+      _resetKeyboardState();
     });
     final s = widget.controller.settings;
     widget.controller.updateSettings(s.copyWith(blankLevel: lv));
@@ -469,17 +682,48 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
     );
     final bookmarked = widget.controller.isBookmarked(curBookKey, cur.verseNum);
     final bestPct = widget.controller.bestAccuracyFor(curBookKey, cur.verseNum);
-    final lastAcc = _lastResult?.accuracy;
+    final lastAcc = _lastResult?.accuracy ?? _blankAccuracy;
     final showGradeOverlay = _lastResult != null && !_listening && !_processing;
     final progress = (_idx + 1) / _verses.length;
+    final blankList = blanks.toList()..sort();
+    final isKeyboard = _inputMode == PracticeInputMode.keyboard;
+    final isBlankTyping = isKeyboard && !_keyboardFull && blankList.isNotEmpty;
+
+    int activeBlankWordIdx = -1;
+    int activeBlankPos = 0;
+    if (isBlankTyping && _blankAccuracy == null) {
+      final clamped = _activeBlankIdx.clamp(0, blankList.length - 1);
+      if (!_solvedBlanks.containsKey(blankList[clamped])) {
+        activeBlankPos = clamped;
+        activeBlankWordIdx = blankList[clamped];
+      } else {
+        final next = _nextUnsolvedBlankPos(blankList, clamped);
+        if (next != -1) {
+          activeBlankPos = next;
+          activeBlankWordIdx = blankList[next];
+        }
+      }
+    }
+
+    final showStatusStrip = _spoken.isNotEmpty ||
+        _listening ||
+        _processing ||
+        _statusMsg.isNotEmpty ||
+        (isKeyboard && _blankFeedback.isNotEmpty);
 
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
-          if (_idx > 0 && !_processing) _goTo(_idx - 1);
+          if (_idx > 0 && !_processing && !_typingFocus.hasFocus) {
+            _goTo(_idx - 1);
+          }
         },
         const SingleActivator(LogicalKeyboardKey.arrowRight): () {
-          if (_idx < _verses.length - 1 && !_processing) _goTo(_idx + 1);
+          if (_idx < _verses.length - 1 &&
+              !_processing &&
+              !_typingFocus.hasFocus) {
+            _goTo(_idx + 1);
+          }
         },
       },
       child: Focus(
@@ -640,8 +884,16 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                       InkWell(
                                         borderRadius:
                                             BorderRadius.circular(999),
-                                        onTap: () => setState(
-                                            () => _revealAll = !_revealAll),
+                                        onTap: () => setState(() {
+                                          final nextReveal = !_revealAll;
+                                          _revealAll = nextReveal;
+                                          if (nextReveal &&
+                                              isKeyboard &&
+                                              _lastResult == null &&
+                                              _blankAccuracy == null) {
+                                            _usedRevealBeforeComplete = true;
+                                          }
+                                        }),
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(
                                               horizontal: 10, vertical: 4.5),
@@ -759,16 +1011,74 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                                   color: p.border,
                                                 ),
                                               )
+                                            else if (isBlankTyping &&
+                                                _solvedBlanks.containsKey(i) &&
+                                                !showGradeOverlay)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 10,
+                                                        vertical: 4),
+                                                decoration: BoxDecoration(
+                                                  color: _missedBlankAttempts
+                                                          .contains(i)
+                                                      ? p.goldSoft
+                                                      : p.successSoft,
+                                                  borderRadius:
+                                                      BorderRadius.circular(10),
+                                                  border: Border.all(
+                                                    color: _missedBlankAttempts
+                                                            .contains(i)
+                                                        ? p.gold.withValues(
+                                                            alpha: 0.45)
+                                                        : p.success.withValues(
+                                                            alpha: 0.45),
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  words[i],
+                                                  style: TextStyle(
+                                                    fontSize: 21,
+                                                    height: 1.45,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: _missedBlankAttempts
+                                                            .contains(i)
+                                                        ? p.gold
+                                                        : p.success,
+                                                  ),
+                                                ),
+                                              )
                                             else if (blanks.contains(i) &&
                                                 !_revealAll &&
                                                 !_revealedWords.contains(i) &&
                                                 !showGradeOverlay)
-                                              _buildBlankPill(
-                                                p,
-                                                words[i],
-                                                () => setState(() =>
-                                                    _revealedWords.add(i)),
-                                              )
+                                              (isBlankTyping &&
+                                                      i == activeBlankWordIdx)
+                                                  ? _buildActiveBlankTypingPill(
+                                                      p,
+                                                      words[i],
+                                                      activeBlankPos,
+                                                      _typingCtrl.text,
+                                                      _activeBlankError,
+                                                    )
+                                                  : _buildBlankPill(
+                                                      p,
+                                                      words[i],
+                                                      isBlankTyping
+                                                          ? () =>
+                                                              _selectBlankWord(
+                                                                i,
+                                                                blankList,
+                                                              )
+                                                          : () => setState(() =>
+                                                              _revealedWords
+                                                                  .add(i)),
+                                                      badgeNumber: isBlankTyping
+                                                          ? blankList
+                                                                  .indexOf(i) +
+                                                              1
+                                                          : null,
+                                                    )
                                             else if (blanks.contains(i) &&
                                                 !_revealAll &&
                                                 !showGradeOverlay)
@@ -892,7 +1202,11 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                       blanks.isNotEmpty) ...[
                                     const SizedBox(height: 28),
                                     Text(
-                                      '빈칸을 눌러 확인하고, 다시 눌러 가릴 수 있습니다.',
+                                      isBlankTyping
+                                          ? '빈칸을 누르거나 아래 입력창에 단어를 쓰고 Enter로 확인하세요.'
+                                          : (isKeyboard
+                                              ? '말씀 전체를 아래 입력창에 쓰고 Ctrl+Enter 또는 채점 버튼을 누르세요.'
+                                              : '빈칸을 눌러 확인하고, 다시 눌러 가릴 수 있습니다.'),
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: p.inkFaint,
@@ -908,25 +1222,26 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                       ),
                     ),
 
-                    // Live speech status strip
+                    // Live speech / keyboard status strip
                     AnimatedSize(
                       duration: const Duration(milliseconds: 220),
                       curve: Curves.easeOutCubic,
-                      child: (_spoken.isNotEmpty ||
-                              _listening ||
-                              _processing ||
-                              _statusMsg.isNotEmpty)
+                      child: showStatusStrip
                           ? Container(
                               margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 14, vertical: 11),
                               decoration: BoxDecoration(
-                                color: p.surface,
+                                color: _activeBlankError
+                                    ? p.dangerSoft
+                                    : p.surface,
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
-                                  color: _listening
-                                      ? p.danger.withValues(alpha: 0.4)
-                                      : p.border,
+                                  color: _listening || _activeBlankError
+                                      ? p.danger.withValues(alpha: 0.45)
+                                      : (_blankAccuracy != null
+                                          ? p.success.withValues(alpha: 0.45)
+                                          : p.border),
                                 ),
                               ),
                               child: Column(
@@ -947,25 +1262,41 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                         Icon(
                                           _listening
                                               ? Icons.graphic_eq_rounded
-                                              : Icons.record_voice_over_rounded,
+                                              : (_activeBlankError
+                                                  ? Icons.error_outline_rounded
+                                                  : (isKeyboard
+                                                      ? (_blankAccuracy != null
+                                                          ? Icons
+                                                              .check_circle_outline_rounded
+                                                          : Icons
+                                                              .keyboard_rounded)
+                                                      : Icons
+                                                          .record_voice_over_rounded)),
                                           size: 17,
-                                          color: _listening
+                                          color: _listening || _activeBlankError
                                               ? p.danger
-                                              : p.accent,
+                                              : (_blankAccuracy != null
+                                                  ? p.success
+                                                  : p.accent),
                                         ),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
                                           _statusMsg.isNotEmpty
                                               ? _statusMsg
-                                              : (_spoken.isEmpty
-                                                  ? '말씀을 천천히 암송해 주세요…'
-                                                  : _spoken),
+                                              : (isKeyboard &&
+                                                      _blankFeedback.isNotEmpty
+                                                  ? _blankFeedback
+                                                  : (_spoken.isEmpty
+                                                      ? '말씀을 천천히 암송해 주세요…'
+                                                      : _spoken)),
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             fontSize: 13,
-                                            color: p.ink,
+                                            color: _activeBlankError
+                                                ? p.danger
+                                                : p.ink,
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
@@ -1031,6 +1362,24 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          PillSegment<PracticeInputMode>(
+                            height: 38,
+                            value: _inputMode,
+                            onChanged: _setInputMode,
+                            options: const [
+                              PillSegmentOption(
+                                value: PracticeInputMode.voice,
+                                label: '음성',
+                                icon: Icons.mic_rounded,
+                              ),
+                              PillSegmentOption(
+                                value: PracticeInputMode.keyboard,
+                                label: '키보드',
+                                icon: Icons.keyboard_rounded,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
                           Row(
                             children: [
                               Expanded(
@@ -1072,42 +1421,309 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                             ],
                           ),
                           const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              _navCircle(
-                                p,
-                                tooltip: '이전 구절',
-                                icon: Icons.chevron_left_rounded,
-                                onTap: _idx > 0 && !_processing
-                                    ? () => _goTo(_idx - 1)
-                                    : null,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: MicPulseButton(
-                                  listening: _listening,
-                                  processing: _processing,
-                                  label: _processing
-                                      ? '로컬 Whisper 인식 중…'
-                                      : (_listening
-                                          ? (_speech.isBatchWhisper
-                                              ? '녹음 완료 · 채점하기'
-                                              : '음성 중지')
-                                          : '음성 암송 체크'),
-                                  onPressed: _toggleMic,
+                          if (!isKeyboard)
+                            Row(
+                              children: [
+                                _navCircle(
+                                  p,
+                                  tooltip: '이전 구절',
+                                  icon: Icons.chevron_left_rounded,
+                                  onTap: _idx > 0 && !_processing
+                                      ? () => _goTo(_idx - 1)
+                                      : null,
                                 ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: MicPulseButton(
+                                    listening: _listening,
+                                    processing: _processing,
+                                    label: _processing
+                                        ? '로컬 Whisper 인식 중…'
+                                        : (_listening
+                                            ? (_speech.isBatchWhisper
+                                                ? '녹음 완료 · 채점하기'
+                                                : '음성 중지')
+                                            : '음성 암송 체크'),
+                                    onPressed: _toggleMic,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                _navCircle(
+                                  p,
+                                  tooltip: '다음 구절',
+                                  icon: Icons.chevron_right_rounded,
+                                  onTap:
+                                      _idx < _verses.length - 1 && !_processing
+                                          ? () => _goTo(_idx + 1)
+                                          : null,
+                                ),
+                              ],
+                            )
+                          else ...[
+                            if (isBlankTyping && _blankAccuracy != null)
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(0, 46),
+                                      ),
+                                      onPressed: _retryKeyboardVerse,
+                                      icon: const Icon(
+                                        Icons.refresh_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text(
+                                        '다시 연습',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                      ),
+                                    ),
+                                  ),
+                                  if (_idx < _verses.length - 1) ...[
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: FilledButton.icon(
+                                        style: FilledButton.styleFrom(
+                                          minimumSize: const Size(0, 46),
+                                        ),
+                                        onPressed: () => _goTo(_idx + 1),
+                                        icon: const Icon(
+                                          Icons.arrow_forward_rounded,
+                                          size: 18,
+                                        ),
+                                        label: const Text(
+                                          '다음 구절',
+                                          maxLines: 1,
+                                          softWrap: false,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              )
+                            else
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: isBlankTyping
+                                        ? TextField(
+                                            controller: _typingCtrl,
+                                            focusNode: _typingFocus,
+                                            autocorrect: false,
+                                            enableSuggestions: false,
+                                            textInputAction:
+                                                TextInputAction.done,
+                                            onChanged: (_) => setState(() {
+                                              if (_activeBlankError) {
+                                                _activeBlankError = false;
+                                              }
+                                            }),
+                                            onSubmitted: (_) =>
+                                                _submitBlankWord(
+                                              cur,
+                                              words,
+                                              blankList,
+                                            ),
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w600,
+                                              color: p.ink,
+                                            ),
+                                            decoration: InputDecoration(
+                                              isDense: true,
+                                              hintText: activeBlankWordIdx >= 0
+                                                  ? (_showChoseong
+                                                      ? '빈칸 ${activeBlankPos + 1}/${blankList.length} · ${_blankDisplay(words[activeBlankWordIdx])}'
+                                                      : '빈칸 ${activeBlankPos + 1}/${blankList.length} 입력 (Enter)')
+                                                  : '빈칸 단어 입력',
+                                              hintStyle: TextStyle(
+                                                fontSize: 13.5,
+                                                color: p.inkFaint,
+                                              ),
+                                              filled: true,
+                                              fillColor: p.recessed,
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 14,
+                                                vertical: 12,
+                                              ),
+                                              enabledBorder: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                                borderSide: BorderSide(
+                                                  color: _activeBlankError
+                                                      ? p.danger
+                                                      : p.border,
+                                                ),
+                                              ),
+                                              focusedBorder: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                                borderSide: BorderSide(
+                                                  color: _activeBlankError
+                                                      ? p.danger
+                                                      : p.gold,
+                                                  width: 1.6,
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                        : CallbackShortcuts(
+                                            bindings: {
+                                              const SingleActivator(
+                                                LogicalKeyboardKey.enter,
+                                                control: true,
+                                              ): () => _submitFullTyping(cur),
+                                            },
+                                            child: TextField(
+                                              controller: _typingCtrl,
+                                              focusNode: _typingFocus,
+                                              minLines: 1,
+                                              maxLines: 3,
+                                              autocorrect: false,
+                                              enableSuggestions: false,
+                                              keyboardType:
+                                                  TextInputType.multiline,
+                                              style: TextStyle(
+                                                fontSize: 15,
+                                                height: 1.4,
+                                                fontWeight: FontWeight.w600,
+                                                color: p.ink,
+                                              ),
+                                              decoration: InputDecoration(
+                                                isDense: true,
+                                                hintText:
+                                                    '말씀 전체를 입력해 보세요… (Ctrl+Enter)',
+                                                hintStyle: TextStyle(
+                                                  fontSize: 13.5,
+                                                  color: p.inkFaint,
+                                                ),
+                                                filled: true,
+                                                fillColor: p.recessed,
+                                                contentPadding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 14,
+                                                  vertical: 11,
+                                                ),
+                                                enabledBorder:
+                                                    OutlineInputBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(14),
+                                                  borderSide: BorderSide(
+                                                    color: p.border,
+                                                  ),
+                                                ),
+                                                focusedBorder:
+                                                    OutlineInputBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(14),
+                                                  borderSide: BorderSide(
+                                                    color: p.accent,
+                                                    width: 1.6,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          isBlankTyping ? p.gold : p.accent,
+                                      foregroundColor: Colors.white,
+                                      minimumSize: const Size(68, 46),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                    ),
+                                    onPressed: isBlankTyping
+                                        ? () => _submitBlankWord(
+                                              cur,
+                                              words,
+                                              blankList,
+                                            )
+                                        : () => _submitFullTyping(cur),
+                                    child: Text(
+                                      isBlankTyping ? '확인' : '채점',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 12),
-                              _navCircle(
-                                p,
-                                tooltip: '다음 구절',
-                                icon: Icons.chevron_right_rounded,
-                                onTap: _idx < _verses.length - 1 && !_processing
-                                    ? () => _goTo(_idx + 1)
-                                    : null,
-                              ),
-                            ],
-                          ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                _navCircle(
+                                  p,
+                                  tooltip: '이전 구절',
+                                  icon: Icons.chevron_left_rounded,
+                                  onTap: _idx > 0 && !_processing
+                                      ? () => _goTo(_idx - 1)
+                                      : null,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Wrap(
+                                    alignment: WrapAlignment.center,
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: [
+                                      _subModeChip(
+                                        p,
+                                        label: '빈칸 입력',
+                                        selected: !_keyboardFull,
+                                        onTap: () => _setKeyboardFull(false),
+                                      ),
+                                      _subModeChip(
+                                        p,
+                                        label: '전체 입력',
+                                        selected: _keyboardFull,
+                                        onTap: () => _setKeyboardFull(true),
+                                      ),
+                                      if (isBlankTyping &&
+                                          _blankAccuracy == null &&
+                                          blankList.length -
+                                                  _solvedBlanks.length >
+                                              1)
+                                        _subModeChip(
+                                          p,
+                                          label: '건너뛰기',
+                                          selected: false,
+                                          onTap: () =>
+                                              _skipBlankWord(blankList),
+                                        )
+                                      else if (!isBlankTyping &&
+                                          _lastResult != null)
+                                        _subModeChip(
+                                          p,
+                                          label: '다시 쓰기',
+                                          selected: false,
+                                          onTap: _retryKeyboardVerse,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                _navCircle(
+                                  p,
+                                  tooltip: '다음 구절',
+                                  icon: Icons.chevron_right_rounded,
+                                  onTap:
+                                      _idx < _verses.length - 1 && !_processing
+                                          ? () => _goTo(_idx + 1)
+                                          : null,
+                                ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -1121,7 +1737,81 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
     );
   }
 
-  Widget _buildBlankPill(AppPalette p, String word, VoidCallback onTap) {
+  Widget _subModeChip(
+    AppPalette p, {
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? p.accentSoft : p.recessed,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? p.accent.withValues(alpha: 0.45) : p.border,
+          ),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: selected ? p.accent : p.inkMuted,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActiveBlankTypingPill(
+    AppPalette p,
+    String targetWord,
+    int blankPos,
+    String liveTyped,
+    bool hasError,
+  ) {
+    final trimmed = liveTyped.trim();
+    final placeholder =
+        _showChoseong ? _blankDisplay(targetWord) : '${blankPos + 1}';
+    final display = trimmed.isNotEmpty ? liveTyped : placeholder;
+    final fg = hasError ? p.danger : (trimmed.isNotEmpty ? p.ink : p.gold);
+    return Container(
+      constraints: const BoxConstraints(minWidth: 54),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+      decoration: BoxDecoration(
+        color: hasError ? p.dangerSoft : p.goldSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: hasError ? p.danger : p.gold,
+          width: 1.8,
+        ),
+      ),
+      child: Text(
+        display,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: trimmed.isNotEmpty ? 19 : (_showChoseong ? 17 : 16),
+          fontWeight: FontWeight.w800,
+          letterSpacing: _showChoseong && trimmed.isEmpty ? 0.5 : 0.0,
+          color: fg,
+          fontFeatures: AppTheme.tabular,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBlankPill(
+    AppPalette p,
+    String word,
+    VoidCallback onTap, {
+    int? badgeNumber,
+  }) {
     final hintText = _blankDisplay(word);
     return Material(
       color: _showChoseong ? p.goldSoft.withValues(alpha: 0.7) : p.recessed,
@@ -1140,14 +1830,32 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
               width: 1.2,
             ),
           ),
-          child: Text(
-            hintText,
-            style: TextStyle(
-              fontSize: _showChoseong ? 17 : 19,
-              fontWeight: FontWeight.w800,
-              letterSpacing: _showChoseong ? 0.5 : 1.5,
-              color: _showChoseong ? p.gold : p.accent.withValues(alpha: 0.75),
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (badgeNumber != null) ...[
+                Text(
+                  '$badgeNumber',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: p.inkFaint,
+                    fontFeatures: AppTheme.tabular,
+                  ),
+                ),
+                const SizedBox(width: 5),
+              ],
+              Text(
+                hintText,
+                style: TextStyle(
+                  fontSize: _showChoseong ? 17 : 19,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: _showChoseong ? 0.5 : 1.5,
+                  color:
+                      _showChoseong ? p.gold : p.accent.withValues(alpha: 0.75),
+                ),
+              ),
+            ],
           ),
         ),
       ),

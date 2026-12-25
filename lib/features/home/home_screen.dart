@@ -511,7 +511,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       icon: const Icon(Icons.play_arrow_rounded, size: 20),
                       label: const Text(
-                        '빈칸 · 음성 암송',
+                        '빈칸 · 암송 연습',
                         maxLines: 1,
                         softWrap: false,
                         overflow: TextOverflow.ellipsis,
@@ -549,7 +549,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               fontSize: 13.5,
                             ),
                           ),
-                          icon: const Icon(Icons.mic_rounded, size: 17),
+                          icon: const Icon(Icons.timer_rounded, size: 17),
                           label: const Text(
                             '시간 완주',
                             maxLines: 1,

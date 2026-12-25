@@ -373,12 +373,23 @@ class KaraokeEngine {
     return null;
   }
 
-  /// Aligns a continuous spoken transcript across all verses in order and
-  /// grades each verse with per-word match indices.
+  /// Exact normalized word match (ignores punctuation and whitespace,
+  /// preserves exact Korean spelling) for keyboard blank-fill grading.
+  static bool isWordExactMatch(String typed, String target) {
+    final nt = normalizeKorean(typed);
+    final nw = normalizeKorean(target);
+    return nw.isNotEmpty && nt == nw;
+  }
+
+  /// Aligns a continuous spoken or typed transcript across all verses in order
+  /// and grades each verse with per-word match indices.
+  /// When [strict] is true (keyboard input), fuzzy STT jamo/suffix tolerance is
+  /// disabled while punctuation and spacing differences are still ignored.
   static PassageGradeReport gradePassage(
     List<VerseEntry> verses,
     String spokenTranscript, {
     required int elapsedSeconds,
+    bool strict = false,
   }) {
     final cleanedInput = stripWhisperArtifacts(spokenTranscript);
     final cleanSpoken = normalizeKorean(cleanedInput);
@@ -442,7 +453,8 @@ class KaraokeEngine {
 
         final windowEnd = (cursor + lookahead).clamp(cursor, cleanSpoken.length);
         final slice = cleanSpoken.substring(cursor, windowEnd);
-        final hit = _findWordInSlice(slice, nw, allowFuzzy: nw.length >= 3);
+        final hit =
+            _findWordInSlice(slice, nw, allowFuzzy: !strict && nw.length >= 3);
         if (hit != null) {
           matched++;
           matchedSyllables += hit.length;

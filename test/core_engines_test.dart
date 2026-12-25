@@ -319,10 +319,42 @@ void main() {
       expect(loaded.ttsReadLabel, isTrue);
       expect(loaded.ttsVoiceName, 'Microsoft Heami - Korean');
 
-      await store.save(loaded.copyWith(ttsRepeatCount: 0, ttsSpeed: 2.5));
+      await store.save(loaded.copyWith(
+        ttsRepeatCount: 0,
+        ttsSpeed: 2.5,
+        practiceInputMode: PracticeInputMode.keyboard,
+      ));
       final reloaded = await store.load();
       expect(reloaded.ttsRepeatCount, 0);
       expect(reloaded.ttsSpeed, 1.6);
+      expect(reloaded.practiceInputMode, PracticeInputMode.keyboard);
+    });
+
+    test('strict keyboard grading rejects typos while ignoring punctuation',
+        () {
+      expect(KaraokeEngine.isWordExactMatch('없나니', '없나니,'), isTrue);
+      expect(KaraokeEngine.isWordExactMatch('정제함이', '정죄함이'), isFalse);
+
+      const verses = [
+        VerseEntry(
+          bookKey: 'romans-8',
+          verseNum: 1,
+          label: '로마서 8장 1절',
+          text: '그러므로 이제 그리스도 예수 안에 있는 자에게는 결코 정죄함이 없나니',
+        ),
+      ];
+      final withTypo =
+          '그러므로 이제 그리스도 예수 안에 있는 자에게는 결코 정제함이 없나니';
+      final voiceReport =
+          KaraokeEngine.gradePassage(verses, withTypo, elapsedSeconds: 5);
+      final keyReport = KaraokeEngine.gradePassage(
+        verses,
+        withTypo,
+        elapsedSeconds: 5,
+        strict: true,
+      );
+      expect(voiceReport.overallAccuracy, 1.0);
+      expect(keyReport.overallAccuracy, closeTo(0.9, 0.001));
     });
   });
 
