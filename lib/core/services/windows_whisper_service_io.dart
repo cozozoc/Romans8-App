@@ -165,6 +165,110 @@ class WindowsWhisperService {
     return rms < rmsThreshold;
   }
 
+  /// Normalizes quiet 16-bit PCM mono RIFF/WAVE recordings and pads brief
+  /// leading/trailing silence so Whisper does not drop soft diphthongs or clip
+  /// final syllables. Returns the original bytes for non-PCM headers.
+  static Uint8List normalizeAndPadWav(
+    Uint8List bytes, {
+    double targetPeak = 0.85,
+    double maxGain = 8.0,
+    double minPeak = 0.005,
+    int leadPadMs = 100,
+    int trailPadMs = 400,
+  }) {
+    if (bytes.length < 44) return bytes;
+    final data = ByteData.sublistView(bytes);
+    if (bytes[0] != 0x52 ||
+        bytes[1] != 0x49 ||
+        bytes[2] != 0x46 ||
+        bytes[3] != 0x46 ||
+        bytes[8] != 0x57 ||
+        bytes[9] != 0x41 ||
+        bytes[10] != 0x56 ||
+        bytes[11] != 0x45) {
+      return bytes;
+    }
+
+    int offset = 12;
+    int audioFormat = 1;
+    int numChannels = 1;
+    int sampleRate = 16000;
+    int bitsPerSample = 16;
+    int dataOffset = -1;
+    int dataSize = 0;
+
+    while (offset + 8 <= bytes.length) {
+      final id = String.fromCharCodes(bytes.sublist(offset, offset + 4));
+      final chunkSize = data.getUint32(offset + 4, Endian.little);
+      final bodyStart = offset + 8;
+      if (id == 'fmt ' && chunkSize >= 16 && bodyStart + 16 <= bytes.length) {
+        audioFormat = data.getUint16(bodyStart, Endian.little);
+        numChannels = data.getUint16(bodyStart + 2, Endian.little);
+        sampleRate = data.getUint32(bodyStart + 4, Endian.little);
+        bitsPerSample = data.getUint16(bodyStart + 14, Endian.little);
+      } else if (id == 'data') {
+        dataOffset = bodyStart;
+        dataSize = min(chunkSize, bytes.length - bodyStart);
+        break;
+      }
+      final advance = 8 + chunkSize + (chunkSize.isOdd ? 1 : 0);
+      if (advance <= 0) break;
+      offset += advance;
+    }
+
+    if (dataOffset < 0 ||
+        audioFormat != 1 ||
+        bitsPerSample != 16 ||
+        numChannels != 1 ||
+        sampleRate <= 0) {
+      return bytes;
+    }
+
+    final sampleCount = dataSize ~/ 2;
+    if (sampleCount == 0) return bytes;
+
+    int peakInt = 0;
+    for (int i = 0; i < sampleCount; i++) {
+      final s = data.getInt16(dataOffset + i * 2, Endian.little).abs();
+      if (s > peakInt) peakInt = s;
+    }
+    final peak = peakInt / 32768.0;
+    final gain = (peak > minPeak && peak < 0.70)
+        ? (targetPeak / peak).clamp(1.0, maxGain)
+        : 1.0;
+
+    final leadSamples = (sampleRate * leadPadMs) ~/ 1000;
+    final trailSamples = (sampleRate * trailPadMs) ~/ 1000;
+    final totalSamples = leadSamples + sampleCount + trailSamples;
+    final outDataBytes = totalSamples * 2;
+    final out = Uint8List(44 + outDataBytes);
+    final od = ByteData.sublistView(out);
+
+    // RIFF header
+    out[0] = 0x52; out[1] = 0x49; out[2] = 0x46; out[3] = 0x46; // RIFF
+    od.setUint32(4, 36 + outDataBytes, Endian.little);
+    out[8] = 0x57; out[9] = 0x41; out[10] = 0x56; out[11] = 0x45; // WAVE
+    // fmt chunk
+    out[12] = 0x66; out[13] = 0x6D; out[14] = 0x74; out[15] = 0x20; // fmt 
+    od.setUint32(16, 16, Endian.little);
+    od.setUint16(20, 1, Endian.little); // PCM
+    od.setUint16(22, 1, Endian.little); // mono
+    od.setUint32(24, sampleRate, Endian.little);
+    od.setUint32(28, sampleRate * 2, Endian.little);
+    od.setUint16(32, 2, Endian.little);
+    od.setUint16(34, 16, Endian.little);
+    // data chunk
+    out[36] = 0x64; out[37] = 0x61; out[38] = 0x74; out[39] = 0x61; // data
+    od.setUint32(40, outDataBytes, Endian.little);
+
+    for (int i = 0; i < sampleCount; i++) {
+      final raw = data.getInt16(dataOffset + i * 2, Endian.little);
+      final scaled = (raw * gain).round().clamp(-32768, 32767);
+      od.setInt16(44 + (leadSamples + i) * 2, scaled, Endian.little);
+    }
+    return out;
+  }
+
   Future<WhisperDiagnostics> getDiagnostics({
     WhisperModelTier tier = WhisperModelTier.balanced,
   }) async {
@@ -433,6 +537,11 @@ class WindowsWhisperService {
       final spec = specFor(effectiveTier);
       onStatus?.call(null, '로컬 Whisper(${spec.label})로 한국어 음성을 인식하는 중…');
 
+      final processedBytes = normalizeAndPadWav(wavBytes);
+      if (!identical(processedBytes, wavBytes)) {
+        await wavFile.writeAsBytes(processedBytes, flush: true);
+      }
+
       final threads = Platform.numberOfProcessors.clamp(2, 8);
       final args = <String>[
         '-m',
@@ -444,9 +553,9 @@ class WindowsWhisperService {
         '-sns',
         '-nf',
         '-bs',
-        '5',
+        '1',
         '-bo',
-        '5',
+        '1',
         '-t',
         '$threads',
         '--prompt',

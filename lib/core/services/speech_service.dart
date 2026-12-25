@@ -3,11 +3,13 @@ import 'package:flutter/foundation.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import '../models/bible_book.dart';
+import 'windows_realtime_stt.dart';
 import 'windows_whisper_service.dart';
 
 class SpeechService {
   final SpeechToText _stt = SpeechToText();
   final WindowsWhisperService _winWhisper = WindowsWhisperService();
+  final WindowsRealtimeSttService _winRealtime = WindowsRealtimeSttService();
   bool _available = false;
   String? _resolvedLocaleId;
 
@@ -17,6 +19,7 @@ class SpeechService {
   bool _restarting = false;
   int _sessionId = 0;
   int _consecutiveErrors = 0;
+  WindowsSttEngine _activeWindowsEngine = WindowsSttEngine.senseVoiceRealtime;
 
   final List<String> _committedSegments = [];
   String _currentUtterance = '';
@@ -24,14 +27,26 @@ class SpeechService {
   void Function(String text, bool isFinal)? _activeOnResult;
   void Function(double? progress, String status)? _activeOnStatus;
 
-  bool get _useWindowsWhisper =>
+  bool get _useWindowsDesktop =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 
-  /// True on Windows (records locally and transcribes via on-device whisper.cpp on stop).
-  bool get isBatchWhisper => _useWindowsWhisper;
+  /// True on Windows desktop where users can choose offline Sherpa-ONNX or Whisper engines.
+  bool get isWindowsDesktop => _useWindowsDesktop;
 
-  bool get isListening =>
-      _useWindowsWhisper ? _winWhisper.isRecording : _stt.isListening;
+  /// True only when the active session uses batch record-then-transcribe Whisper.
+  bool get isBatchWhisper => isBatchWhisperFor(_activeWindowsEngine);
+
+  bool isBatchWhisperFor(WindowsSttEngine engine) =>
+      _useWindowsDesktop && engine == WindowsSttEngine.whisperTurbo;
+
+  bool get isListening {
+    if (_useWindowsDesktop) {
+      return _activeWindowsEngine == WindowsSttEngine.whisperTurbo
+          ? _winWhisper.isRecording
+          : _winRealtime.isListening;
+    }
+    return _stt.isListening;
+  }
 
   String get _combinedTranscript {
     if (_committedSegments.isEmpty) return _currentUtterance;
@@ -40,14 +55,14 @@ class SpeechService {
   }
 
   Future<WhisperDiagnostics?> getWindowsWhisperDiagnostics({
-    WhisperModelTier tier = WhisperModelTier.balanced,
+    WhisperModelTier tier = WhisperModelTier.accurate,
   }) async {
-    if (!_useWindowsWhisper) return null;
+    if (!_useWindowsDesktop) return null;
     return _winWhisper.getDiagnostics(tier: tier);
   }
 
   Future<bool> ensureInitialized() async {
-    if (_useWindowsWhisper) return true;
+    if (_useWindowsDesktop) return true;
     if (_available) return true;
     try {
       _available = await _stt.initialize(
@@ -205,7 +220,8 @@ class SpeechService {
     void Function(double? progress, String status)? onStatus,
     String localeId = 'ko_KR',
     bool continuous = false,
-    WhisperModelTier whisperModelTier = WhisperModelTier.balanced,
+    WhisperModelTier whisperModelTier = WhisperModelTier.accurate,
+    WindowsSttEngine windowsSttEngine = WindowsSttEngine.senseVoiceRealtime,
   }) async {
     final sessionId = ++_sessionId;
     _committedSegments.clear();
@@ -216,11 +232,29 @@ class SpeechService {
     _activeOnResult = onResult;
     _activeOnStatus = onStatus;
 
-    if (_useWindowsWhisper) {
+    if (_useWindowsDesktop) {
+      _activeWindowsEngine = windowsSttEngine;
       _shouldKeepListening = true;
-      final ok = await _winWhisper.startRecording(
-        tier: whisperModelTier,
+      if (windowsSttEngine == WindowsSttEngine.whisperTurbo) {
+        final ok = await _winWhisper.startRecording(
+          tier: whisperModelTier,
+          onStatus: onStatus,
+        );
+        if (!ok || sessionId != _sessionId) {
+          if (sessionId == _sessionId) _shouldKeepListening = false;
+          return false;
+        }
+        return true;
+      }
+
+      final ok = await _winRealtime.startListening(
+        engine: windowsSttEngine,
         onStatus: onStatus,
+        onResult: (text, isFinal) {
+          if (sessionId != _sessionId) return;
+          _currentUtterance = text;
+          onResult(text, isFinal);
+        },
       );
       if (!ok || sessionId != _sessionId) {
         if (sessionId == _sessionId) _shouldKeepListening = false;
@@ -247,8 +281,12 @@ class SpeechService {
   Future<void> pause() async {
     if (_paused) return;
     _paused = true;
-    if (_useWindowsWhisper) {
-      await _winWhisper.pauseRecording();
+    if (_useWindowsDesktop) {
+      if (_activeWindowsEngine == WindowsSttEngine.whisperTurbo) {
+        await _winWhisper.pauseRecording();
+      } else {
+        await _winRealtime.pause();
+      }
       return;
     }
     _commitCurrentUtterance();
@@ -262,8 +300,12 @@ class SpeechService {
   Future<void> resume() async {
     if (!_paused || !_shouldKeepListening) return;
     _paused = false;
-    if (_useWindowsWhisper) {
-      await _winWhisper.resumeRecording();
+    if (_useWindowsDesktop) {
+      if (_activeWindowsEngine == WindowsSttEngine.whisperTurbo) {
+        await _winWhisper.resumeRecording();
+      } else {
+        await _winRealtime.resume();
+      }
       return;
     }
     await _beginNativeListen(_sessionId, _resolvedLocaleId ?? 'ko_KR');
@@ -277,11 +319,15 @@ class SpeechService {
     _paused = false;
     _sessionId++;
 
-    if (_useWindowsWhisper) {
-      return _winWhisper.stopAndTranscribe(
-        tier: whisperModelTier,
-        onStatus: onStatus,
-      );
+    if (_useWindowsDesktop) {
+      if (_activeWindowsEngine == WindowsSttEngine.whisperTurbo) {
+        return _winWhisper.stopAndTranscribe(
+          tier: whisperModelTier,
+          onStatus: onStatus,
+        );
+      }
+      final flushed = await _winRealtime.stopAndFlush(onStatus: onStatus);
+      return flushed.isNotEmpty ? flushed : _currentUtterance;
     }
     try {
       if (_stt.isListening) {
@@ -297,8 +343,12 @@ class SpeechService {
     _paused = false;
     _sessionId++;
 
-    if (_useWindowsWhisper) {
-      await _winWhisper.cancel();
+    if (_useWindowsDesktop) {
+      if (_activeWindowsEngine == WindowsSttEngine.whisperTurbo) {
+        await _winWhisper.cancel();
+      } else {
+        await _winRealtime.cancel();
+      }
       return;
     }
     try {
@@ -315,8 +365,9 @@ class SpeechService {
     _committedSegments.clear();
     _currentUtterance = '';
 
-    if (_useWindowsWhisper) {
+    if (_useWindowsDesktop) {
       await _winWhisper.cancel();
+      await _winRealtime.cancel();
       return;
     }
     try {
@@ -330,5 +381,6 @@ class SpeechService {
     _shouldKeepListening = false;
     _sessionId++;
     _winWhisper.dispose();
+    _winRealtime.dispose();
   }
 }

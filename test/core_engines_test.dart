@@ -7,6 +7,7 @@ import 'package:romans8_app/core/services/blank_engine.dart';
 import 'package:romans8_app/core/services/karaoke_engine.dart';
 import 'package:romans8_app/core/services/settings_store.dart';
 import 'package:romans8_app/core/services/tts_service.dart';
+import 'package:romans8_app/core/services/windows_realtime_stt.dart';
 import 'package:romans8_app/core/services/windows_whisper_service.dart';
 import 'package:romans8_app/core/state/app_controller.dart';
 
@@ -445,6 +446,110 @@ void main() {
         locale: 'ko-KR',
       );
       expect(voice.displayName, 'SunHi Online');
+    });
+  });
+
+  group('2-syllable Korean STT matching & audio helpers', () {
+    test('matches 꾀를 vs 끼를 in voice mode but rejects in strict keyboard mode',
+        () {
+      const psalm1v1 = [
+        VerseEntry(
+          bookKey: 'psalms-1',
+          verseNum: 1,
+          label: '시편 1편 1절',
+          text: '복 있는 사람은 악인들의 꾀를 따르지 아니하며',
+        ),
+      ];
+      const spoken = '복 있는 사람은 악인들의 끼를 따르지 아니하며';
+      final voice =
+          KaraokeEngine.gradePassage(psalm1v1, spoken, elapsedSeconds: 5);
+      final strict = KaraokeEngine.gradePassage(
+        psalm1v1,
+        spoken,
+        elapsedSeconds: 5,
+        strict: true,
+      );
+      expect(voice.overallAccuracy, 1.0);
+      expect(strict.overallAccuracy, closeTo(6 / 7, 0.001));
+    });
+
+    test('rejects unrelated 2-syllable onset or multi-jamo mismatches', () {
+      const target = [
+        VerseEntry(
+          bookKey: 'test',
+          verseNum: 1,
+          label: '테스트 1절',
+          text: '복이 있는 사람',
+        ),
+      ];
+      final wrongOnset = KaraokeEngine.gradePassage(
+        target,
+        '고기 없는 사람',
+        elapsedSeconds: 2,
+      );
+      // Only "사람" should match ("고기" != "복이" onset, "없는" != "있는" 4/6).
+      expect(wrongOnset.results.first.matchedWords, 1);
+    });
+
+    test('normalizes quiet PCM WAV and adds leading/trailing silence padding',
+        () {
+      final quiet = List<int>.generate(1600, (i) => i.isEven ? 1200 : -1200);
+      final wav = _buildPcmWav(quiet);
+      final processed = WindowsWhisperService.normalizeAndPadWav(wav);
+      // 100ms lead (1600) + 1600 original + 400ms trail (6400) = 9600 samples.
+      expect(processed.length, 44 + 9600 * 2);
+      final bd = ByteData.sublistView(processed);
+      expect(bd.getUint32(4, Endian.little), 36 + 9600 * 2);
+      expect(bd.getUint32(40, Endian.little), 9600 * 2);
+      // Leading pad stays zero; boosted peak reaches ~8× (9600).
+      expect(bd.getInt16(44, Endian.little), 0);
+      expect(bd.getInt16(44 + 1600 * 2, Endian.little), 9600);
+      // Trailing pad stays zero.
+      expect(bd.getInt16(processed.length - 2, Endian.little), 0);
+
+      // Non-PCM payload fails open unchanged.
+      final garbage = Uint8List.fromList([1, 2, 3, 4, 5]);
+      expect(WindowsWhisperService.normalizeAndPadWav(garbage), same(garbage));
+    });
+
+    test('WindowsRealtimeSttService helpers convert, normalize, and clean tags',
+        () {
+      final pcmBytes = Uint8List(4);
+      final bd = ByteData.sublistView(pcmBytes);
+      bd.setInt16(0, 3276, Endian.little);
+      bd.setInt16(2, -3276, Endian.little);
+      final floats = WindowsRealtimeSttService.pcm16ToFloat32(pcmBytes);
+      expect(floats.length, 2);
+      expect(floats[0], closeTo(0.1, 0.002));
+      expect(WindowsRealtimeSttService.computeRms(floats), closeTo(0.1, 0.002));
+
+      final norm = WindowsRealtimeSttService.normalizePcmSamples(floats);
+      expect(norm[0], closeTo(0.6, 0.01)); // capped at maxGain 6.0x
+
+      expect(
+        WindowsRealtimeSttService.cleanRealtimeText(
+          '<|ko|><|NEUTRAL|> 복 있는 사람은 [음악] ',
+        ),
+        '복 있는 사람은',
+      );
+      expect(
+        WindowsRealtimeSttService.combineSegments(['복 있는', '사람은'], '악인들의'),
+        '복 있는 사람은 악인들의',
+      );
+    });
+
+    test('persists windowsSttEngine with SenseVoice realtime default',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = SettingsStore();
+      final initial = await store.load();
+      expect(initial.windowsSttEngine, WindowsSttEngine.senseVoiceRealtime);
+
+      await store.save(initial.copyWith(
+        windowsSttEngine: WindowsSttEngine.zipformerStreaming,
+      ));
+      final reloaded = await store.load();
+      expect(reloaded.windowsSttEngine, WindowsSttEngine.zipformerStreaming);
     });
   });
 }

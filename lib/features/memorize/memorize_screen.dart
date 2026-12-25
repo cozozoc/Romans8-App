@@ -5,6 +5,7 @@ import '../../core/services/blank_engine.dart';
 import '../../core/services/karaoke_engine.dart';
 import '../../core/services/speech_service.dart';
 import '../../core/services/tts_service.dart';
+import '../../core/services/windows_realtime_stt.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/level_track.dart';
@@ -577,10 +578,10 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                               },
                       ),
                     ),
-                    if (_speech.isBatchWhisper) ...[
+                    if (_speech.isWindowsDesktop) ...[
                       const SizedBox(height: 18),
                       Text(
-                        '음성 인식 모델 (Windows 오프라인)',
+                        '음성 인식 엔진 (Windows 오프라인)',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
@@ -588,42 +589,37 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      PillSegment<WhisperModelTier>(
+                      PillSegment<WindowsSttEngine>(
                         height: 38,
-                        value: widget.controller.settings.whisperModelTier,
-                        onChanged: (tier) {
+                        value: widget.controller.settings.windowsSttEngine,
+                        onChanged: (engine) {
                           final s = widget.controller.settings;
                           widget.controller.updateSettings(
-                            s.copyWith(whisperModelTier: tier),
+                            s.copyWith(windowsSttEngine: engine),
                           );
                           setState(() {});
                           sheetSetState(() {});
                         },
                         options: const [
                           PillSegmentOption(
-                            value: WhisperModelTier.fast,
-                            label: '빠름 · 141MB',
+                            value: WindowsSttEngine.senseVoiceRealtime,
+                            label: 'SenseVoice',
                           ),
                           PillSegmentOption(
-                            value: WhisperModelTier.balanced,
-                            label: '추천 · 181MB',
+                            value: WindowsSttEngine.zipformerStreaming,
+                            label: 'Zipformer',
                           ),
                           PillSegmentOption(
-                            value: WhisperModelTier.accurate,
-                            label: 'Turbo · 547MB',
+                            value: WindowsSttEngine.whisperTurbo,
+                            label: 'Whisper',
                           ),
                         ],
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        switch (widget.controller.settings.whisperModelTier) {
-                          WhisperModelTier.fast =>
-                            'base 모델: 속도가 빠르지만 성경 고어체 오인식이 있을 수 있습니다.',
-                          WhisperModelTier.balanced =>
-                            'small-q5_1 모델: 속도와 한국어 성경 인식 정확도의 균형 모델 (기본 추천).',
-                          WhisperModelTier.accurate =>
-                            'large-v3-turbo 모델: 한국어 성경 어휘에 가장 정확합니다 (최초 1회 547MB 다운로드).',
-                        },
+                        WindowsRealtimeSttService.specFor(
+                          widget.controller.settings.windowsSttEngine,
+                        ).description,
                         style: TextStyle(
                           fontSize: 12,
                           color: p.inkFaint,
@@ -711,10 +707,37 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                     ),
                   ),
                 ),
+                if (_speech.isWindowsDesktop) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(Icons.memory_rounded, size: 15, color: p.inkMuted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '사용 엔진: ${WindowsRealtimeSttService.specFor(widget.controller.settings.windowsSttEngine).label}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: p.inkMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
           actions: [
+            if (_speech.isWindowsDesktop)
+              TextButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _showSettingsSheet();
+                },
+                child: const Text('엔진 변경'),
+              ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
               child: const Text('닫기'),
@@ -952,16 +975,23 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
       return;
     }
 
+    final engine = widget.controller.settings.windowsSttEngine;
+    final willBatch = _speech.isBatchWhisperFor(engine);
     _stopSpeaking();
     setState(() {
       _spoken = '';
       _lastResult = null;
-      _statusMsg = _speech.isBatchWhisper ? '로컬 Whisper 준비 중…' : '';
+      _statusMsg = willBatch
+          ? '로컬 Whisper 준비 중…'
+          : (_speech.isWindowsDesktop
+              ? '${WindowsRealtimeSttService.specFor(engine).shortLabel} 준비 중…'
+              : '');
       _downloadProgress = null;
     });
     try {
       final ok = await _speech.startListening(
-        whisperModelTier: widget.controller.settings.whisperModelTier,
+        windowsSttEngine: engine,
+        whisperModelTier: WhisperModelTier.accurate,
         onStatus: (p, msg) {
           if (!mounted) return;
           setState(() {
@@ -1723,15 +1753,15 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                               ? () => _showTranscriptDialog(cur)
                                               : null,
                                           child: Text(
-                                            _statusMsg.isNotEmpty
-                                                ? _statusMsg
-                                                : (isKeyboard &&
-                                                        _blankFeedback
-                                                            .isNotEmpty
-                                                    ? _blankFeedback
-                                                    : (_spoken.isEmpty
-                                                        ? '말씀을 천천히 암송해 주세요…'
-                                                        : _spoken)),
+                                            (!_processing && _spoken.isNotEmpty)
+                                                ? _spoken
+                                                : (_statusMsg.isNotEmpty
+                                                    ? _statusMsg
+                                                    : (isKeyboard &&
+                                                            _blankFeedback
+                                                                .isNotEmpty
+                                                        ? _blankFeedback
+                                                        : '말씀을 천천히 암송해 주세요…')),
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
@@ -1771,6 +1801,20 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                       ],
                                     ],
                                   ),
+                                  if (!isKeyboard && _speech.isWindowsDesktop) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      WindowsRealtimeSttService.specFor(
+                                        widget.controller.settings
+                                            .windowsSttEngine,
+                                      ).shortLabel,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: p.inkFaint,
+                                      ),
+                                    ),
+                                  ],
                                   if (_downloadProgress != null) ...[
                                     const SizedBox(height: 8),
                                     ClipRRect(

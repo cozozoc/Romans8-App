@@ -109,7 +109,8 @@ class _TimedScreenState extends State<TimedScreen>
         try {
           final ok = await _speech.startListening(
             continuous: true,
-            whisperModelTier: widget.controller.settings.whisperModelTier,
+            windowsSttEngine: widget.controller.settings.windowsSttEngine,
+            whisperModelTier: WhisperModelTier.accurate,
             onStatus: (p, msg) {
               if (!mounted || _finished) return;
               setState(() {
@@ -143,7 +144,8 @@ class _TimedScreenState extends State<TimedScreen>
     try {
       final ok = await _speech.startListening(
         continuous: true,
-        whisperModelTier: widget.controller.settings.whisperModelTier,
+        windowsSttEngine: widget.controller.settings.windowsSttEngine,
+        whisperModelTier: WhisperModelTier.accurate,
         onStatus: (p, msg) {
           if (!mounted || _finished) return;
           setState(() {

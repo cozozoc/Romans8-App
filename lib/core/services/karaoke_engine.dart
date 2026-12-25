@@ -449,7 +449,38 @@ class KaraokeEngine {
     if (exactIdx != -1) {
       return _MatchHit(exactIdx, target.length);
     }
-    if (!allowFuzzy || target.length < 3 || slice.length < target.length - 1) {
+    if (!allowFuzzy || target.length < 2 || slice.length < 2) {
+      return null;
+    }
+
+    // Constrained 2-syllable voice STT tolerance (e.g. "꾀를"/"게를" vs "끼를"/"기를"):
+    // allow exactly 1 vowel/coda jamo mismatch (5/6 = 0.833) only when both
+    // syllable onsets match, preventing unrelated substitutions like "복이" vs "고기".
+    if (target.length == 2) {
+      final tUnits = _toJamoUnits(target);
+      final limit = slice.length - 2;
+      int bestIdx = -1;
+      double bestSim = 0.0;
+      for (int i = 0; i <= limit; i++) {
+        final cand = slice.substring(i, i + 2);
+        final cUnits = _toJamoUnits(cand);
+        if (tUnits.length != 6 || cUnits.length != 6) continue;
+        if (tUnits[0] != cUnits[0] || tUnits[3] != cUnits[3]) continue;
+        int same = 0;
+        for (int k = 0; k < 6; k++) {
+          if (tUnits[k] == cUnits[k]) same++;
+        }
+        final sim = same / 6.0;
+        if (sim >= 0.83 && sim > bestSim) {
+          bestSim = sim;
+          bestIdx = i;
+          if (sim == 1.0) break;
+        }
+      }
+      return bestIdx != -1 ? _MatchHit(bestIdx, 2) : null;
+    }
+
+    if (slice.length < target.length - 1) {
       return null;
     }
 
@@ -610,7 +641,7 @@ class KaraokeEngine {
         var hit = _findWordInSlice(
           phonSlice,
           mw,
-          allowFuzzy: !strict && mw.length >= 3,
+          allowFuzzy: !strict && mw.length >= 2,
           fuzzyThreshold: 0.82,
         );
         // If spoken audio paused across a word boundary (blocking liaison),
