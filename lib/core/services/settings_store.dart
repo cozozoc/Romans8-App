@@ -19,12 +19,27 @@ class SettingsStore {
   static const _kTtsReadLabel = 'ttsReadLabel';
   static const _kTtsVoice = 'ttsVoiceName';
   static const _kPracticeInput = 'practiceInputMode';
+  static const _kWhisperTier = 'whisperModelTier';
+  static const _kWindowsSttEngine = 'windowsSttEngine';
 
   Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
     final dispStr = prefs.getString(_kDisplay) ?? 'full';
     final viewStr = prefs.getString(_kView) ?? 'cumulative';
     final inputStr = prefs.getString(_kPracticeInput) ?? 'voice';
+    final tierStr = prefs.getString(_kWhisperTier) ?? 'balanced';
+    final tier = switch (tierStr) {
+      'fast' => WhisperModelTier.fast,
+      'accurate' => WhisperModelTier.accurate,
+      _ => WhisperModelTier.balanced,
+    };
+    final engineStr =
+        prefs.getString(_kWindowsSttEngine) ?? 'senseVoiceRealtime';
+    final engine = switch (engineStr) {
+      'zipformerStreaming' => WindowsSttEngine.zipformerStreaming,
+      'whisperTurbo' => WindowsSttEngine.whisperTurbo,
+      _ => WindowsSttEngine.senseVoiceRealtime,
+    };
     final storedBook = prefs.getString(_kBook) ?? AppSettings.defaultBookKey;
     final normalizedBook =
         storedBook == 'romans8' ? AppSettings.defaultBookKey : storedBook;
@@ -71,6 +86,8 @@ class SettingsStore {
       practiceInputMode: inputStr == 'keyboard'
           ? PracticeInputMode.keyboard
           : PracticeInputMode.voice,
+      whisperModelTier: tier,
+      windowsSttEngine: engine,
     );
   }
 
@@ -101,5 +118,7 @@ class SettingsStore {
       _kPracticeInput,
       s.practiceInputMode == PracticeInputMode.keyboard ? 'keyboard' : 'voice',
     );
+    await prefs.setString(_kWhisperTier, s.whisperModelTier.name);
+    await prefs.setString(_kWindowsSttEngine, s.windowsSttEngine.name);
   }
 }

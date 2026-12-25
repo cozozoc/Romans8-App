@@ -5,6 +5,7 @@ import '../../core/services/blank_engine.dart';
 import '../../core/services/karaoke_engine.dart';
 import '../../core/services/speech_service.dart';
 import '../../core/services/tts_service.dart';
+import '../../core/services/windows_realtime_stt.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/level_track.dart';
@@ -577,11 +578,171 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                               },
                       ),
                     ),
+                    if (_speech.isWindowsDesktop) ...[
+                      const SizedBox(height: 18),
+                      Text(
+                        '음성 인식 엔진 (Windows 오프라인)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: p.inkMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      PillSegment<WindowsSttEngine>(
+                        height: 38,
+                        value: widget.controller.settings.windowsSttEngine,
+                        onChanged: (engine) {
+                          final s = widget.controller.settings;
+                          widget.controller.updateSettings(
+                            s.copyWith(windowsSttEngine: engine),
+                          );
+                          setState(() {});
+                          sheetSetState(() {});
+                        },
+                        options: const [
+                          PillSegmentOption(
+                            value: WindowsSttEngine.senseVoiceRealtime,
+                            label: 'SenseVoice',
+                          ),
+                          PillSegmentOption(
+                            value: WindowsSttEngine.zipformerStreaming,
+                            label: 'Zipformer',
+                          ),
+                          PillSegmentOption(
+                            value: WindowsSttEngine.whisperTurbo,
+                            label: 'Whisper',
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        WindowsRealtimeSttService.specFor(
+                          widget.controller.settings.windowsSttEngine,
+                        ).description,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: p.inkFaint,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
             );
           },
+        );
+      },
+    );
+  }
+
+  Future<void> _showTranscriptDialog(VerseEntry cur) async {
+    if (_spoken.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final p = ctx.palette;
+        return AlertDialog(
+          title: Text(
+            '인식 결과 비교 · ${cur.label}',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: p.ink,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '인식된 문장',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: p.accent,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: p.recessed,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: SelectableText(
+                    _spoken,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.55,
+                      color: p.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '원본 말씀',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: p.gold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: p.goldSoft,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: SelectableText(
+                    cur.text,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.55,
+                      color: p.ink,
+                    ),
+                  ),
+                ),
+                if (_speech.isWindowsDesktop) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(Icons.memory_rounded, size: 15, color: p.inkMuted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '사용 엔진: ${WindowsRealtimeSttService.specFor(widget.controller.settings.windowsSttEngine).label}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: p.inkMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            if (_speech.isWindowsDesktop)
+              TextButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _showSettingsSheet();
+                },
+                child: const Text('엔진 변경'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('닫기'),
+            ),
+          ],
         );
       },
     );
@@ -814,15 +975,23 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
       return;
     }
 
+    final engine = widget.controller.settings.windowsSttEngine;
+    final willBatch = _speech.isBatchWhisperFor(engine);
     _stopSpeaking();
     setState(() {
       _spoken = '';
       _lastResult = null;
-      _statusMsg = _speech.isBatchWhisper ? '로컬 Whisper 준비 중…' : '';
+      _statusMsg = willBatch
+          ? '로컬 Whisper 준비 중…'
+          : (_speech.isWindowsDesktop
+              ? '${WindowsRealtimeSttService.specFor(engine).shortLabel} 준비 중…'
+              : '');
       _downloadProgress = null;
     });
     try {
       final ok = await _speech.startListening(
+        windowsSttEngine: engine,
+        whisperModelTier: WhisperModelTier.accurate,
         onStatus: (p, msg) {
           if (!mounted) return;
           setState(() {
@@ -1577,23 +1746,31 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                         ),
                                       const SizedBox(width: 8),
                                       Expanded(
-                                        child: Text(
-                                          _statusMsg.isNotEmpty
-                                              ? _statusMsg
-                                              : (isKeyboard &&
-                                                      _blankFeedback.isNotEmpty
-                                                  ? _blankFeedback
-                                                  : (_spoken.isEmpty
-                                                      ? '말씀을 천천히 암송해 주세요…'
-                                                      : _spoken)),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: _activeBlankError
-                                                ? p.danger
-                                                : p.ink,
-                                            fontWeight: FontWeight.w600,
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: _spoken.isNotEmpty
+                                              ? () => _showTranscriptDialog(cur)
+                                              : null,
+                                          child: Text(
+                                            (!_processing && _spoken.isNotEmpty)
+                                                ? _spoken
+                                                : (_statusMsg.isNotEmpty
+                                                    ? _statusMsg
+                                                    : (isKeyboard &&
+                                                            _blankFeedback
+                                                                .isNotEmpty
+                                                        ? _blankFeedback
+                                                        : '말씀을 천천히 암송해 주세요…')),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: _activeBlankError
+                                                  ? p.danger
+                                                  : p.ink,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -1624,6 +1801,20 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                       ],
                                     ],
                                   ),
+                                  if (!isKeyboard && _speech.isWindowsDesktop) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      WindowsRealtimeSttService.specFor(
+                                        widget.controller.settings
+                                            .windowsSttEngine,
+                                      ).shortLabel,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: p.inkFaint,
+                                      ),
+                                    ),
+                                  ],
                                   if (_downloadProgress != null) ...[
                                     const SizedBox(height: 8),
                                     ClipRRect(

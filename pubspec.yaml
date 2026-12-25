@@ -17,6 +17,7 @@ dependencies:
   path_provider: ^2.1.5
   http: ^1.3.0
   flutter_tts: ^4.2.5
+  sherpa_onnx: ^2.0.4
 
 dev_dependencies:
   flutter_test:

@@ -6,37 +6,99 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import '../models/bible_book.dart';
 import 'karaoke_engine.dart';
+
+class WhisperModelSpec {
+  final WhisperModelTier tier;
+  final String fileName;
+  final String url;
+  final int minValidBytes;
+  final int approxBytes;
+  final String label;
+  final String description;
+
+  const WhisperModelSpec({
+    required this.tier,
+    required this.fileName,
+    required this.url,
+    required this.minValidBytes,
+    required this.approxBytes,
+    required this.label,
+    required this.description,
+  });
+}
 
 class WhisperDiagnostics {
   final bool hasExecutable;
   final bool hasModel;
   final String? executablePath;
   final String? modelPath;
+  final WhisperModelTier tier;
 
   const WhisperDiagnostics({
     required this.hasExecutable,
     required this.hasModel,
     this.executablePath,
     this.modelPath,
+    this.tier = WhisperModelTier.balanced,
   });
 
   bool get isReady => hasExecutable && hasModel;
 }
 
 class WindowsWhisperService {
+  static const WhisperModelSpec _fastSpec = WhisperModelSpec(
+    tier: WhisperModelTier.fast,
+    fileName: 'ggml-base.bin',
+    url:
+        'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin',
+    minValidBytes: 120 * 1024 * 1024,
+    approxBytes: 147951465,
+    label: '빠름 (base · 141MB)',
+    description: '저사양 PC용 기본 모델 (한국어 정확도 보통)',
+  );
+
+  static const WhisperModelSpec _balancedSpec = WhisperModelSpec(
+    tier: WhisperModelTier.balanced,
+    fileName: 'ggml-small-q5_1.bin',
+    url:
+        'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin',
+    minValidBytes: 160 * 1024 * 1024,
+    approxBytes: 190085487,
+    label: '추천 (small · 181MB)',
+    description: '속도와 한국어 성경 인식 정확도의 균형 모델',
+  );
+
+  static const WhisperModelSpec _accurateSpec = WhisperModelSpec(
+    tier: WhisperModelTier.accurate,
+    fileName: 'ggml-large-v3-turbo-q5_0.bin',
+    url:
+        'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin',
+    minValidBytes: 500 * 1024 * 1024,
+    approxBytes: 574041195,
+    label: '고정밀 (Turbo · 547MB)',
+    description: '한국어 고어체·성경 어휘에 가장 정확한 대형 Turbo 모델',
+  );
+
+  static WhisperModelSpec specFor(WhisperModelTier tier) => switch (tier) {
+        WhisperModelTier.fast => _fastSpec,
+        WhisperModelTier.balanced => _balancedSpec,
+        WhisperModelTier.accurate => _accurateSpec,
+      };
+
   static const String modelUrl =
-      'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin';
-  static const String modelFileName = 'ggml-base.bin';
-  // ggml-base.bin is ~141 MiB (147,951,465 bytes); reject partial downloads.
-  static const int minValidModelBytes = 100 * 1024 * 1024;
-  // Short domain-only prompt avoids leaking target verse text into Whisper decoding.
-  static const String defaultDomainPrompt = '성경 말씀 암송.';
+      'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin';
+  static const String modelFileName = 'ggml-small-q5_1.bin';
+  static const int minValidModelBytes = 160 * 1024 * 1024;
+  // Neutral style prompt primes archaic Korean Bible orthography without leaking verse text.
+  static const String defaultDomainPrompt = '개역개정 성경 본문을 또박또박 낭독합니다.';
 
   final AudioRecorder _recorder = AudioRecorder();
   bool _recording = false;
   bool _paused = false;
   bool _cancelRequested = false;
+  WhisperModelTier _activeTier = WhisperModelTier.balanced;
   String? _currentWavPath;
   http.Client? _activeClient;
   Process? _activeProcess;
@@ -103,15 +165,122 @@ class WindowsWhisperService {
     return rms < rmsThreshold;
   }
 
-  Future<WhisperDiagnostics> getDiagnostics() async {
+  /// Normalizes quiet 16-bit PCM mono RIFF/WAVE recordings and pads brief
+  /// leading/trailing silence so Whisper does not drop soft diphthongs or clip
+  /// final syllables. Returns the original bytes for non-PCM headers.
+  static Uint8List normalizeAndPadWav(
+    Uint8List bytes, {
+    double targetPeak = 0.85,
+    double maxGain = 8.0,
+    double minPeak = 0.005,
+    int leadPadMs = 100,
+    int trailPadMs = 400,
+  }) {
+    if (bytes.length < 44) return bytes;
+    final data = ByteData.sublistView(bytes);
+    if (bytes[0] != 0x52 ||
+        bytes[1] != 0x49 ||
+        bytes[2] != 0x46 ||
+        bytes[3] != 0x46 ||
+        bytes[8] != 0x57 ||
+        bytes[9] != 0x41 ||
+        bytes[10] != 0x56 ||
+        bytes[11] != 0x45) {
+      return bytes;
+    }
+
+    int offset = 12;
+    int audioFormat = 1;
+    int numChannels = 1;
+    int sampleRate = 16000;
+    int bitsPerSample = 16;
+    int dataOffset = -1;
+    int dataSize = 0;
+
+    while (offset + 8 <= bytes.length) {
+      final id = String.fromCharCodes(bytes.sublist(offset, offset + 4));
+      final chunkSize = data.getUint32(offset + 4, Endian.little);
+      final bodyStart = offset + 8;
+      if (id == 'fmt ' && chunkSize >= 16 && bodyStart + 16 <= bytes.length) {
+        audioFormat = data.getUint16(bodyStart, Endian.little);
+        numChannels = data.getUint16(bodyStart + 2, Endian.little);
+        sampleRate = data.getUint32(bodyStart + 4, Endian.little);
+        bitsPerSample = data.getUint16(bodyStart + 14, Endian.little);
+      } else if (id == 'data') {
+        dataOffset = bodyStart;
+        dataSize = min(chunkSize, bytes.length - bodyStart);
+        break;
+      }
+      final advance = 8 + chunkSize + (chunkSize.isOdd ? 1 : 0);
+      if (advance <= 0) break;
+      offset += advance;
+    }
+
+    if (dataOffset < 0 ||
+        audioFormat != 1 ||
+        bitsPerSample != 16 ||
+        numChannels != 1 ||
+        sampleRate <= 0) {
+      return bytes;
+    }
+
+    final sampleCount = dataSize ~/ 2;
+    if (sampleCount == 0) return bytes;
+
+    int peakInt = 0;
+    for (int i = 0; i < sampleCount; i++) {
+      final s = data.getInt16(dataOffset + i * 2, Endian.little).abs();
+      if (s > peakInt) peakInt = s;
+    }
+    final peak = peakInt / 32768.0;
+    final gain = (peak > minPeak && peak < 0.70)
+        ? (targetPeak / peak).clamp(1.0, maxGain)
+        : 1.0;
+
+    final leadSamples = (sampleRate * leadPadMs) ~/ 1000;
+    final trailSamples = (sampleRate * trailPadMs) ~/ 1000;
+    final totalSamples = leadSamples + sampleCount + trailSamples;
+    final outDataBytes = totalSamples * 2;
+    final out = Uint8List(44 + outDataBytes);
+    final od = ByteData.sublistView(out);
+
+    // RIFF header
+    out[0] = 0x52; out[1] = 0x49; out[2] = 0x46; out[3] = 0x46; // RIFF
+    od.setUint32(4, 36 + outDataBytes, Endian.little);
+    out[8] = 0x57; out[9] = 0x41; out[10] = 0x56; out[11] = 0x45; // WAVE
+    // fmt chunk
+    out[12] = 0x66; out[13] = 0x6D; out[14] = 0x74; out[15] = 0x20; // fmt 
+    od.setUint32(16, 16, Endian.little);
+    od.setUint16(20, 1, Endian.little); // PCM
+    od.setUint16(22, 1, Endian.little); // mono
+    od.setUint32(24, sampleRate, Endian.little);
+    od.setUint32(28, sampleRate * 2, Endian.little);
+    od.setUint16(32, 2, Endian.little);
+    od.setUint16(34, 16, Endian.little);
+    // data chunk
+    out[36] = 0x64; out[37] = 0x61; out[38] = 0x74; out[39] = 0x61; // data
+    od.setUint32(40, outDataBytes, Endian.little);
+
+    for (int i = 0; i < sampleCount; i++) {
+      final raw = data.getInt16(dataOffset + i * 2, Endian.little);
+      final scaled = (raw * gain).round().clamp(-32768, 32767);
+      od.setInt16(44 + (leadSamples + i) * 2, scaled, Endian.little);
+    }
+    return out;
+  }
+
+  Future<WhisperDiagnostics> getDiagnostics({
+    WhisperModelTier tier = WhisperModelTier.balanced,
+  }) async {
     final exe = await _findWhisperExe();
-    final model = await _getModelFile();
-    final readyModel = await isModelReady();
+    final model = await _getModelFile(tier);
+    final readyModel = await isModelReady(tier: tier);
     return WhisperDiagnostics(
       hasExecutable: exe != null,
       hasModel: readyModel,
       executablePath: exe?.path,
       modelPath: readyModel ? model.path : null,
+      tier: tier,
     );
   }
 
@@ -134,20 +303,24 @@ class WindowsWhisperService {
     return null;
   }
 
-  Future<File> _getModelFile() async {
+  Future<File> _getModelFile(WhisperModelTier tier) async {
+    final spec = specFor(tier);
     final supportDir = await getApplicationSupportDirectory();
     final sep = Platform.pathSeparator;
     final modelsDir = Directory('${supportDir.path}${sep}models');
     if (!await modelsDir.exists()) {
       await modelsDir.create(recursive: true);
     }
-    return File('${modelsDir.path}$sep$modelFileName');
+    return File('${modelsDir.path}$sep${spec.fileName}');
   }
 
-  Future<bool> isModelReady() async {
-    final f = await _getModelFile();
+  Future<bool> isModelReady({
+    WhisperModelTier tier = WhisperModelTier.balanced,
+  }) async {
+    final spec = specFor(tier);
+    final f = await _getModelFile(tier);
     if (!await f.exists()) return false;
-    return (await f.length()) >= minValidModelBytes;
+    return (await f.length()) >= spec.minValidBytes;
   }
 
   Future<void> _cleanupStaleRecordings(Directory tmpDir) async {
@@ -170,18 +343,24 @@ class WindowsWhisperService {
   }
 
   Future<void> ensureModelDownloaded({
+    WhisperModelTier tier = WhisperModelTier.balanced,
     void Function(double progress, String status)? onStatus,
   }) async {
-    if (await isModelReady()) return;
-    final target = await _getModelFile();
+    if (await isModelReady(tier: tier)) return;
+    final spec = specFor(tier);
+    final target = await _getModelFile(tier);
     final tmp = File('${target.path}.tmp');
-    onStatus?.call(0.0, '온디바이스 한국어 음성 모델 다운로드 중… (1회만 다운로드, 약 141MB)');
+    final approxMb = (spec.approxBytes / (1024 * 1024)).round();
+    onStatus?.call(
+      0.0,
+      '온디바이스 한국어 모델(${spec.label}) 다운로드 중… (1회, 약 ${approxMb}MB)',
+    );
 
     final client = http.Client();
     _activeClient = client;
     IOSink? sink;
     try {
-      final req = http.Request('GET', Uri.parse(modelUrl));
+      final req = http.Request('GET', Uri.parse(spec.url));
       final resp = await client.send(req);
       if (_cancelRequested) {
         throw const _CancelledException();
@@ -189,7 +368,7 @@ class WindowsWhisperService {
       if (resp.statusCode != 200) {
         throw Exception('모델 다운로드 실패 (HTTP ${resp.statusCode})');
       }
-      final total = resp.contentLength ?? (147 * 1024 * 1024);
+      final total = resp.contentLength ?? spec.approxBytes;
       int received = 0;
       sink = tmp.openWrite();
       int lastReportedPct = -1;
@@ -205,7 +384,7 @@ class WindowsWhisperService {
           final mb = (received / (1024 * 1024)).toStringAsFixed(1);
           onStatus?.call(
             (received / total).clamp(0.0, 0.99),
-            '온디바이스 한국어 모델 다운로드 중… $pct% ($mb MB)',
+            '${spec.label} 다운로드 중… $pct% ($mb MB)',
           );
         }
       }
@@ -216,13 +395,13 @@ class WindowsWhisperService {
       if (_cancelRequested) {
         throw const _CancelledException();
       }
-      if (received < minValidModelBytes) {
+      if (received < spec.minValidBytes) {
         throw Exception('모델 파일 다운로드가 불완전합니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.');
       }
 
       if (await target.exists()) await target.delete();
       await tmp.rename(target.path);
-      onStatus?.call(1.0, '온디바이스 한국어 모델 준비 완료!');
+      onStatus?.call(1.0, '${spec.label} 준비 완료!');
     } on _CancelledException {
       await _safeDelete(tmp);
       rethrow;
@@ -243,10 +422,12 @@ class WindowsWhisperService {
   }
 
   Future<bool> startRecording({
+    WhisperModelTier tier = WhisperModelTier.balanced,
     void Function(double? progress, String status)? onStatus,
   }) async {
     _cancelRequested = false;
     _paused = false;
+    _activeTier = tier;
 
     final exe = await _findWhisperExe();
     if (_cancelRequested) return false;
@@ -258,9 +439,10 @@ class WindowsWhisperService {
       return false;
     }
 
-    if (!await isModelReady()) {
+    if (!await isModelReady(tier: tier)) {
       try {
         await ensureModelDownloaded(
+          tier: tier,
           onStatus: (p, msg) => onStatus?.call(p, msg),
         );
       } on _CancelledException {
@@ -298,9 +480,10 @@ class WindowsWhisperService {
       return false;
     }
     _recording = true;
+    final spec = specFor(tier);
     onStatus?.call(
       null,
-      '녹음 중… 암송을 마친 뒤 완료 버튼을 누르면 로컬 Whisper가 즉시 채점합니다.',
+      '녹음 중 (${spec.label})… 마친 뒤 완료 버튼을 눌러 주세요.',
     );
     return true;
   }
@@ -322,11 +505,13 @@ class WindowsWhisperService {
   }
 
   Future<String> stopAndTranscribe({
+    WhisperModelTier? tier,
     void Function(double? progress, String status)? onStatus,
   }) async {
     if (!_recording) return '';
     _recording = false;
     _paused = false;
+    final effectiveTier = tier ?? _activeTier;
     final recordedPath = await _recorder.stop() ?? _currentWavPath;
     _currentWavPath = null;
     if (recordedPath == null) return '';
@@ -346,11 +531,18 @@ class WindowsWhisperService {
       }
 
       final exe = await _findWhisperExe();
-      final model = await _getModelFile();
+      final model = await _getModelFile(effectiveTier);
       if (exe == null || !await model.exists() || _cancelRequested) return '';
 
-      onStatus?.call(null, '로컬 Whisper(오프라인)로 한국어 음성을 인식하는 중…');
+      final spec = specFor(effectiveTier);
+      onStatus?.call(null, '로컬 Whisper(${spec.label})로 한국어 음성을 인식하는 중…');
 
+      final processedBytes = normalizeAndPadWav(wavBytes);
+      if (!identical(processedBytes, wavBytes)) {
+        await wavFile.writeAsBytes(processedBytes, flush: true);
+      }
+
+      final threads = Platform.numberOfProcessors.clamp(2, 8);
       final args = <String>[
         '-m',
         model.path,
@@ -358,6 +550,14 @@ class WindowsWhisperService {
         'ko',
         '-nt',
         '-np',
+        '-sns',
+        '-nf',
+        '-bs',
+        '1',
+        '-bo',
+        '1',
+        '-t',
+        '$threads',
         '--prompt',
         defaultDomainPrompt,
         '-f',
@@ -371,10 +571,15 @@ class WindowsWhisperService {
       );
       _activeProcess = process;
 
-      final stdoutFuture = process.stdout.transform(utf8.decoder).join();
-      final stderrFuture = process.stderr.transform(utf8.decoder).join();
+      const utf8Safe = Utf8Decoder(allowMalformed: true);
+      final stdoutFuture = process.stdout.transform(utf8Safe).join();
+      final stderrFuture = process.stderr.transform(utf8Safe).join();
 
-      final timeoutSec = (90 + (wavBytes.length ~/ (100 * 1024))).clamp(90, 240);
+      final baseTimeout =
+          effectiveTier == WhisperModelTier.accurate ? 180 : 120;
+      final maxTimeout = effectiveTier == WhisperModelTier.accurate ? 360 : 260;
+      final timeoutSec = (baseTimeout + (wavBytes.length ~/ (100 * 1024)))
+          .clamp(baseTimeout, maxTimeout);
       int exitCode;
       try {
         exitCode = await process.exitCode.timeout(
@@ -382,7 +587,7 @@ class WindowsWhisperService {
         );
       } on TimeoutException {
         process.kill();
-        onStatus?.call(null, '음성 인식 시간이 초과되었습니다. 더 짧은 범위로 다시 시도해 주세요.');
+        onStatus?.call(null, '음성 인식 시간이 초과되었습니다. 더 짧은 범위 또는 빠른 모델로 시도해 주세요.');
         return '';
       } finally {
         if (identical(_activeProcess, process)) {

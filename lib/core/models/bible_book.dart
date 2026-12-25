@@ -4,6 +4,14 @@ enum TimedViewMode { single, cumulative }
 
 enum PracticeInputMode { voice, keyboard }
 
+enum WhisperModelTier { fast, balanced, accurate }
+
+enum WindowsSttEngine {
+  senseVoiceRealtime,
+  zipformerStreaming,
+  whisperTurbo,
+}
+
 class VerseEntry {
   final String bookKey;
   final int verseNum;
@@ -120,6 +128,8 @@ class AppSettings {
   final bool ttsReadLabel;
   final String ttsVoiceName;
   final PracticeInputMode practiceInputMode;
+  final WhisperModelTier whisperModelTier;
+  final WindowsSttEngine windowsSttEngine;
 
   const AppSettings({
     this.darkMode = false,
@@ -138,6 +148,8 @@ class AppSettings {
     this.ttsReadLabel = false,
     this.ttsVoiceName = '',
     this.practiceInputMode = PracticeInputMode.voice,
+    this.whisperModelTier = WhisperModelTier.balanced,
+    this.windowsSttEngine = WindowsSttEngine.senseVoiceRealtime,
   });
 
   int get timedTotalSeconds {
@@ -162,6 +174,8 @@ class AppSettings {
     bool? ttsReadLabel,
     String? ttsVoiceName,
     PracticeInputMode? practiceInputMode,
+    WhisperModelTier? whisperModelTier,
+    WindowsSttEngine? windowsSttEngine,
   }) {
     return AppSettings(
       darkMode: darkMode ?? this.darkMode,
@@ -180,6 +194,8 @@ class AppSettings {
       ttsReadLabel: ttsReadLabel ?? this.ttsReadLabel,
       ttsVoiceName: ttsVoiceName ?? this.ttsVoiceName,
       practiceInputMode: practiceInputMode ?? this.practiceInputMode,
+      whisperModelTier: whisperModelTier ?? this.whisperModelTier,
+      windowsSttEngine: windowsSttEngine ?? this.windowsSttEngine,
     );
   }
 }

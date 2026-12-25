@@ -302,16 +302,185 @@ class KaraokeEngine {
     return same / ja.length;
   }
 
+  static bool _isHangulSyllable(int rune) => rune >= 0xAC00 && rune <= 0xD7A3;
+
+  static int _neutralizeCoda(int jong) {
+    return switch (jong) {
+      1 || 2 || 3 || 9 || 24 => 1, // ㄱ
+      4 || 5 || 6 => 4, // ㄴ
+      7 || 19 || 20 || 22 || 23 || 25 || 27 => 7, // ㄷ
+      8 || 11 || 12 || 13 || 15 => 8, // ㄹ
+      10 || 16 => 16, // ㅁ
+      14 || 17 || 18 || 26 => 17, // ㅂ
+      21 => 21, // ㅇ
+      _ => 0,
+    };
+  }
+
+  static (int keepJong, int moveCho) _splitCodaForLiaison(int jong) {
+    return switch (jong) {
+      1 => (0, 0), // ㄱ
+      2 => (0, 0), // ㄲ -> ㄱ
+      3 => (1, 9), // ㄳ -> ㄱ + ㅅ
+      4 => (0, 2), // ㄴ
+      5 => (4, 12), // ㄵ -> ㄴ + ㅈ
+      6 => (4, 18), // ㄶ -> ㄴ + ㅎ
+      7 => (0, 3), // ㄷ
+      8 => (0, 5), // ㄹ
+      9 => (8, 0), // ㄺ -> ㄹ + ㄱ
+      10 => (8, 6), // ㄻ -> ㄹ + ㅁ
+      11 => (8, 7), // ㄼ -> ㄹ + ㅂ
+      12 => (8, 9), // ㄽ -> ㄹ + ㅅ
+      13 => (8, 3), // ㄾ -> ㄹ + ㅌ(ㄷ)
+      14 => (8, 7), // ㄿ -> ㄹ + ㅍ(ㅂ)
+      15 => (8, 18), // ㅀ -> ㄹ + ㅎ
+      16 => (0, 6), // ㅁ
+      17 => (0, 7), // ㅂ
+      18 => (17, 9), // ㅄ -> ㅂ + ㅅ
+      19 => (0, 9), // ㅅ
+      20 => (0, 9), // ㅆ -> ㅅ
+      21 => (21, 11), // ㅇ stays coda
+      22 => (0, 12), // ㅈ
+      23 => (0, 12), // ㅊ -> ㅈ
+      24 => (0, 0), // ㅋ -> ㄱ
+      25 => (0, 3), // ㅌ -> ㄷ
+      26 => (0, 7), // ㅍ -> ㅂ
+      27 => (0, 18), // ㅎ
+      _ => (0, 11),
+    };
+  }
+
+  static int _foldOnset(int cho) {
+    return switch (cho) {
+      1 || 15 => 0, // ㄲ, ㅋ -> ㄱ
+      4 || 16 => 3, // ㄸ, ㅌ -> ㄷ
+      8 || 17 => 7, // ㅃ, ㅍ -> ㅂ
+      10 => 9, // ㅆ -> ㅅ
+      13 || 14 => 12, // ㅉ, ㅊ -> ㅈ
+      _ => cho,
+    };
+  }
+
+  static int _foldVowel(int jung) {
+    return switch (jung) {
+      1 || 10 || 11 || 15 => 5, // ㅐ, ㅙ, ㅚ, ㅞ -> ㅔ
+      3 => 7, // ㅒ -> ㅖ
+      _ => jung,
+    };
+  }
+
+  /// Strictly 1-to-1 syllable-preserving Korean phonetic canonicalizer for
+  /// voice STT grading (coda neutralization, liaison, palatalization,
+  /// nasalization, tensification/aspiration, and common vowel mergers).
+  static String toPhoneticKorean(String input) {
+    final runes = input.runes.toList();
+    if (runes.isEmpty) return '';
+
+    final n = runes.length;
+    final cho = List<int>.filled(n, -1);
+    final jung = List<int>.filled(n, -1);
+    final jong = List<int>.filled(n, -1);
+
+    for (int i = 0; i < n; i++) {
+      final r = runes[i];
+      if (_isHangulSyllable(r)) {
+        final code = r - 0xAC00;
+        cho[i] = code ~/ 588;
+        jung[i] = (code % 588) ~/ 28;
+        jong[i] = code % 28;
+      }
+    }
+
+    for (int i = 0; i < n; i++) {
+      if (cho[i] == -1) continue;
+      if (i + 1 < n && cho[i + 1] != -1) {
+        final j = jong[i];
+        final nextCho = cho[i + 1];
+        if (j != 0 && j != 21 && nextCho == 11) {
+          // Palatalization (ㄷ/ㅌ + 이 -> 지)
+          if ((j == 7 || j == 25) && jung[i + 1] == 20) {
+            jong[i] = 0;
+            cho[i + 1] = 12;
+          } else {
+            // Liaison across syllable boundary (e.g. 악인 -> 아긴, 복있는 -> 보긴는)
+            final (keepJ, moveC) = _splitCodaForLiaison(j);
+            jong[i] = keepJ;
+            cho[i + 1] = moveC;
+          }
+        } else if (j != 0) {
+          jong[i] = _neutralizeCoda(j);
+          // Nasalization (e.g. 있는 -> 인는, 없나니 -> 엄나니)
+          if (nextCho == 2 || nextCho == 6) {
+            if (jong[i] == 1) {
+              jong[i] = 21;
+            } else if (jong[i] == 7) {
+              jong[i] = 4;
+            } else if (jong[i] == 17) {
+              jong[i] = 16;
+            }
+          }
+        }
+      } else if (jong[i] != 0) {
+        jong[i] = _neutralizeCoda(jong[i]);
+      }
+    }
+
+    final buf = StringBuffer();
+    for (int i = 0; i < n; i++) {
+      if (cho[i] == -1) {
+        buf.writeCharCode(runes[i]);
+        continue;
+      }
+      final fc = _foldOnset(cho[i]);
+      final fj = _foldVowel(jung[i]);
+      final fn = jong[i];
+      buf.writeCharCode(0xAC00 + (fc * 588) + (fj * 28) + fn);
+    }
+    return buf.toString();
+  }
+
   static _MatchHit? _findWordInSlice(
     String slice,
     String target, {
     bool allowFuzzy = true,
+    double fuzzyThreshold = 0.88,
   }) {
     final exactIdx = slice.indexOf(target);
     if (exactIdx != -1) {
       return _MatchHit(exactIdx, target.length);
     }
-    if (!allowFuzzy || target.length < 3 || slice.length < target.length - 1) {
+    if (!allowFuzzy || target.length < 2 || slice.length < 2) {
+      return null;
+    }
+
+    // Constrained 2-syllable voice STT tolerance (e.g. "꾀를"/"게를" vs "끼를"/"기를"):
+    // allow exactly 1 vowel/coda jamo mismatch (5/6 = 0.833) only when both
+    // syllable onsets match, preventing unrelated substitutions like "복이" vs "고기".
+    if (target.length == 2) {
+      final tUnits = _toJamoUnits(target);
+      final limit = slice.length - 2;
+      int bestIdx = -1;
+      double bestSim = 0.0;
+      for (int i = 0; i <= limit; i++) {
+        final cand = slice.substring(i, i + 2);
+        final cUnits = _toJamoUnits(cand);
+        if (tUnits.length != 6 || cUnits.length != 6) continue;
+        if (tUnits[0] != cUnits[0] || tUnits[3] != cUnits[3]) continue;
+        int same = 0;
+        for (int k = 0; k < 6; k++) {
+          if (tUnits[k] == cUnits[k]) same++;
+        }
+        final sim = same / 6.0;
+        if (sim >= 0.83 && sim > bestSim) {
+          bestSim = sim;
+          bestIdx = i;
+          if (sim == 1.0) break;
+        }
+      }
+      return bestIdx != -1 ? _MatchHit(bestIdx, 2) : null;
+    }
+
+    if (slice.length < target.length - 1) {
       return null;
     }
 
@@ -323,7 +492,7 @@ class KaraokeEngine {
       for (int i = 0; i <= limit; i++) {
         final cand = slice.substring(i, i + target.length);
         final sim = _hangulSimilarity(target, cand);
-        if (sim >= 0.88 && sim > bestSim) {
+        if (sim >= fuzzyThreshold && sim > bestSim) {
           bestSim = sim;
           bestIdx = i;
           if (sim == 1.0) break;
@@ -347,13 +516,13 @@ class KaraokeEngine {
     String cleanSpoken,
     int cursor,
     int wideEnd,
-    List<String> normWords,
+    List<String> matchWords,
   ) {
     final wideSlice = cleanSpoken.substring(cursor, wideEnd);
     // Prefer two consecutive words (combined >= 4 chars) to avoid false jumps.
-    for (int i = 0; i < normWords.length - 1; i++) {
-      final w1 = normWords[i];
-      final w2 = normWords[i + 1];
+    for (int i = 0; i < matchWords.length - 1; i++) {
+      final w1 = matchWords[i];
+      final w2 = matchWords[i + 1];
       if (w1.isEmpty || w2.isEmpty) continue;
       final pair = '$w1$w2';
       if (pair.length < 4) continue;
@@ -363,7 +532,7 @@ class KaraokeEngine {
       }
     }
     // Secondary anchor: a distinctive single word (>= 4 syllables).
-    for (final w in normWords) {
+    for (final w in matchWords) {
       if (w.length < 4) continue;
       final idx = wideSlice.indexOf(w);
       if (idx != -1) {
@@ -383,7 +552,7 @@ class KaraokeEngine {
 
   /// Aligns a continuous spoken or typed transcript across all verses in order
   /// and grades each verse with per-word match indices.
-  /// When [strict] is true (keyboard input), fuzzy STT jamo/suffix tolerance is
+  /// When [strict] is true (keyboard input), phonetic/fuzzy STT tolerance is
   /// disabled while punctuation and spacing differences are still ignored.
   static PassageGradeReport gradePassage(
     List<VerseEntry> verses,
@@ -393,6 +562,7 @@ class KaraokeEngine {
   }) {
     final cleanedInput = stripWhisperArtifacts(spokenTranscript);
     final cleanSpoken = normalizeKorean(cleanedInput);
+    final matchSpoken = strict ? cleanSpoken : toPhoneticKorean(cleanSpoken);
     final results = <VerseGradeResult>[];
     int cursor = 0;
     int totalMatched = 0;
@@ -405,6 +575,8 @@ class KaraokeEngine {
       final tokens = BlankEngine.splitWords(v.text);
       final wordPositions = <int>[];
       final normWords = <String>[];
+      final wordRanges = <(int start, int end)>[];
+      final vBuf = StringBuffer();
       int vNormLen = 0;
 
       for (int ti = 0; ti < tokens.length; ti++) {
@@ -414,14 +586,25 @@ class KaraokeEngine {
         if (nw.isEmpty) continue;
         wordPositions.add(ti);
         normWords.add(nw);
+        final start = vNormLen;
+        vBuf.write(nw);
         vNormLen += nw.length;
+        wordRanges.add((start, vNormLen));
       }
 
-      if (needsResync && cursor < cleanSpoken.length && normWords.isNotEmpty) {
+      // Apply liaison/nasalization across the full verse before slicing so
+      // cross-word pronunciation (e.g. "복 있는" -> "보긴는") matches naturally.
+      final vMatchAll =
+          strict ? vBuf.toString() : toPhoneticKorean(vBuf.toString());
+      final matchWords = [
+        for (final (s, e) in wordRanges) vMatchAll.substring(s, e),
+      ];
+
+      if (needsResync && cursor < matchSpoken.length && matchWords.isNotEmpty) {
         final wideSpan = max(240, skippedExpectedChars * 2 + vNormLen * 2);
-        final wideEnd = (cursor + wideSpan).clamp(cursor, cleanSpoken.length);
+        final wideEnd = (cursor + wideSpan).clamp(cursor, matchSpoken.length);
         final anchor =
-            _findAnchorCursor(cleanSpoken, cursor, wideEnd, normWords);
+            _findAnchorCursor(matchSpoken, cursor, wideEnd, matchWords);
         if (anchor != null) {
           cursor = anchor;
           needsResync = false;
@@ -435,15 +618,16 @@ class KaraokeEngine {
       int matchedSyllables = 0;
       bool matchedAnyInVerse = false;
 
-      for (int wi = 0; wi < normWords.length; wi++) {
-        if (cursor >= cleanSpoken.length) break;
+      for (int wi = 0; wi < matchWords.length; wi++) {
+        if (cursor >= matchSpoken.length) break;
+        final mw = matchWords[wi];
         final nw = normWords[wi];
         final isFirstUnmatched = !matchedAnyInVerse;
 
         final int lookahead;
-        if (nw.length <= 1) {
+        if (mw.length <= 1) {
           lookahead = isFirstUnmatched ? 18 : 10;
-        } else if (nw.length == 2) {
+        } else if (mw.length == 2) {
           lookahead = isFirstUnmatched ? 36 : 24;
         } else {
           lookahead = isFirstUnmatched
@@ -451,10 +635,25 @@ class KaraokeEngine {
               : max(48, (vNormLen ~/ 2) + 24);
         }
 
-        final windowEnd = (cursor + lookahead).clamp(cursor, cleanSpoken.length);
-        final slice = cleanSpoken.substring(cursor, windowEnd);
-        final hit =
-            _findWordInSlice(slice, nw, allowFuzzy: !strict && nw.length >= 3);
+        final windowEnd =
+            (cursor + lookahead).clamp(cursor, matchSpoken.length);
+        final phonSlice = matchSpoken.substring(cursor, windowEnd);
+        var hit = _findWordInSlice(
+          phonSlice,
+          mw,
+          allowFuzzy: !strict && mw.length >= 2,
+          fuzzyThreshold: 0.82,
+        );
+        // If spoken audio paused across a word boundary (blocking liaison),
+        // also check the isolated normalized spelling for voice mode.
+        if (hit == null && !strict && nw != mw) {
+          final rawSlice = cleanSpoken.substring(cursor, windowEnd);
+          hit = _findWordInSlice(
+            rawSlice,
+            nw,
+            allowFuzzy: false,
+          );
+        }
         if (hit != null) {
           matched++;
           matchedSyllables += hit.length;
@@ -466,7 +665,7 @@ class KaraokeEngine {
 
       // Discard a lone 1-syllable coincidence on multi-word verses so a
       // skipped verse cannot steal the opening syllable of the next verse.
-      if (normWords.length >= 3 && matched == 1 && matchedSyllables <= 1) {
+      if (matchWords.length >= 3 && matched == 1 && matchedSyllables <= 1) {
         matched = 0;
         matchedIndices.clear();
       }
@@ -480,7 +679,7 @@ class KaraokeEngine {
         skippedExpectedChars = 0;
       }
 
-      final totalWords = normWords.length;
+      final totalWords = matchWords.length;
       final acc = totalWords == 0 ? 1.0 : matched / totalWords;
       final passed = acc >= 0.72;
       if (passed) passedCount++;
