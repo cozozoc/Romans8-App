@@ -6,6 +6,7 @@ import 'package:romans8_app/core/services/bible_repository.dart';
 import 'package:romans8_app/core/services/karaoke_engine.dart';
 import 'package:romans8_app/core/state/app_controller.dart';
 import 'package:romans8_app/features/memorize/memorize_screen.dart';
+import 'package:romans8_app/features/read/read_aloud_screen.dart';
 import 'package:romans8_app/features/timed/timed_result_screen.dart';
 import 'package:romans8_app/main.dart';
 
@@ -58,8 +59,10 @@ void main() {
 
     expect(find.text('말씀암송'), findsOneWidget);
     expect(find.text('빈칸 · 음성 암송'), findsOneWidget);
+    expect(find.text('소리내어 읽기'), findsOneWidget);
     expect(find.text('말씀 서재'), findsOneWidget);
     expect(find.text('북마크 모음 암송'), findsOneWidget);
+    expect(find.text('낭독'), findsOneWidget);
 
     await tester.ensureVisible(find.text('전체 누적 보기'));
     await tester.pumpAndSettle();
@@ -92,6 +95,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.text('소리내어 읽기'), findsOneWidget);
     await tester.tap(find.text('서재'));
     await tester.pumpAndSettle();
     expect(find.text('말씀 서재'), findsOneWidget);
@@ -102,6 +106,13 @@ void main() {
     await tester.tap(find.text('북마크'));
     await tester.pumpAndSettle();
     expect(find.text('아직 저장된 북마크가 없습니다'), findsOneWidget);
+
+    await controller.toggleBookmark('romans-8', 1);
+    await tester.pumpAndSettle();
+    expect(find.text('북마크 모음 암송'), findsOneWidget);
+    expect(find.text('빈칸 암송'), findsOneWidget);
+    expect(find.text('시간 완주'), findsOneWidget);
+    expect(find.text('낭독'), findsOneWidget);
   });
 
   testWidgets('MemorizeScreen supports choseong hint and inline LevelTrack',
@@ -114,6 +125,8 @@ void main() {
       MaterialApp(home: MemorizeScreen(controller: controller)),
     );
     await tester.pumpAndSettle();
+
+    expect(find.text('듣기'), findsOneWidget);
 
     await tester.tap(find.text('초성 힌트'));
     await tester.pumpAndSettle();
@@ -151,5 +164,65 @@ void main() {
     await tester.tap(find.text('인식된 전체 음성 보기'));
     await tester.pumpAndSettle();
     expect(find.text(verses.first.text), findsOneWidget);
+  });
+
+  testWidgets(
+      'ReadAloudScreen renders verses and persists speed, repeat, and read-label settings',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController(repository: _FakeBibleRepository());
+    await controller.init();
+
+    await tester.pumpWidget(
+      MaterialApp(home: ReadAloudScreen(controller: controller)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('소리내어 읽기 · 1/2'), findsOneWidget);
+    expect(find.text('1.0×'), findsOneWidget);
+    expect(find.text('1회 읽기'), findsOneWidget);
+    expect(find.text('번호 읽기'), findsOneWidget);
+
+    await tester.tap(find.text('1.0×'));
+    await tester.pumpAndSettle();
+    expect(controller.settings.ttsSpeed, 1.2);
+    expect(find.text('1.2×'), findsOneWidget);
+
+    await tester.tap(find.text('1회 읽기'));
+    await tester.pumpAndSettle();
+    expect(controller.settings.ttsRepeatCount, 3);
+    expect(find.text('3회 반복'), findsOneWidget);
+
+    await tester.tap(find.text('3회 반복'));
+    await tester.pumpAndSettle();
+    expect(controller.settings.ttsRepeatCount, 0);
+    expect(find.text('무한 반복'), findsOneWidget);
+
+    await tester.tap(find.text('번호 읽기'));
+    await tester.pumpAndSettle();
+    expect(controller.settings.ttsReadLabel, isTrue);
+
+    await tester.tap(find.byTooltip('다음 구절'));
+    await tester.pumpAndSettle();
+    expect(find.text('소리내어 읽기 · 2/2'), findsOneWidget);
+  });
+
+  testWidgets('ReadAloudScreen shows empty state safely when no verses exist',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController(repository: _FakeBibleRepository());
+    await controller.init();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadAloudScreen(
+          controller: controller,
+          overrideVerses: const [],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('선택한 범위에 구절이 없습니다.'), findsOneWidget);
   });
 }

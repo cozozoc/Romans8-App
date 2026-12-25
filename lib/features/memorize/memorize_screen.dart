@@ -4,6 +4,7 @@ import '../../core/models/bible_book.dart';
 import '../../core/services/blank_engine.dart';
 import '../../core/services/karaoke_engine.dart';
 import '../../core/services/speech_service.dart';
+import '../../core/services/tts_service.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/level_track.dart';
@@ -27,11 +28,14 @@ class MemorizeScreen extends StatefulWidget {
 
 class _MemorizeScreenState extends State<MemorizeScreen> {
   final SpeechService _speech = SpeechService();
+  final TtsService _tts = TtsService();
   int _idx = 0;
   bool _revealAll = false;
   bool _showChoseong = false;
   final Set<int> _revealedWords = {};
   bool _listening = false;
+  bool _speaking = false;
+  int _speakToken = 0;
   bool _processing = false;
   String _statusMsg = '';
   double? _downloadProgress;
@@ -53,13 +57,72 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
 
   @override
   void dispose() {
+    _speakToken++;
+    _tts.dispose();
     _speech.cancel();
     _speech.dispose();
     super.dispose();
   }
 
+  void _stopSpeaking() {
+    _speakToken++;
+    if (!_speaking) return;
+    _tts.stop();
+    if (mounted) {
+      setState(() => _speaking = false);
+    }
+  }
+
+  Future<void> _toggleSpeak(VerseEntry cur) async {
+    if (_processing) return;
+    if (_speaking) {
+      _stopSpeaking();
+      return;
+    }
+    if (_listening) {
+      await _speech.cancel();
+      if (!mounted) return;
+      setState(() => _listening = false);
+    }
+    final token = ++_speakToken;
+    final s = widget.controller.settings;
+    final ok = await _tts.ensureInitialized(
+      speed: s.ttsSpeed,
+      preferredVoiceName: s.ttsVoiceName,
+    );
+    if (!mounted || token != _speakToken) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('이 기기에서 음성 합성을 사용할 수 없습니다.'),
+        ),
+      );
+      return;
+    }
+    setState(() => _speaking = true);
+    final spoken = TtsService.prepareTextForSpeech(cur, readLabel: false);
+    final started = await _tts.speak(
+      text: spoken,
+      onComplete: () {
+        if (!mounted || token != _speakToken) return;
+        setState(() => _speaking = false);
+      },
+      onError: (err) {
+        if (!mounted || token != _speakToken) return;
+        setState(() => _speaking = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err)),
+        );
+      },
+    );
+    if (!started && mounted && token == _speakToken) {
+      setState(() => _speaking = false);
+    }
+  }
+
   void _goTo(int nextIdx) {
     if (nextIdx < 0 || nextIdx >= _verses.length || _processing) return;
+    _stopSpeaking();
     _speech.stop();
     setState(() {
       _idx = nextIdx;
@@ -310,6 +373,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
       return;
     }
 
+    _stopSpeaking();
     setState(() {
       _spoken = '';
       _lastResult = null;
@@ -609,6 +673,49 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                                   fontWeight: FontWeight.w700,
                                                   color: _revealAll
                                                       ? p.accent
+                                                      : p.inkMuted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      InkWell(
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        onTap: _processing
+                                            ? null
+                                            : () => _toggleSpeak(cur),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 4.5),
+                                          decoration: BoxDecoration(
+                                            color: _speaking
+                                                ? p.goldSoft
+                                                : p.recessed,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                _speaking
+                                                    ? Icons.stop_rounded
+                                                    : Icons.volume_up_rounded,
+                                                size: 14,
+                                                color: _speaking
+                                                    ? p.gold
+                                                    : p.inkMuted,
+                                              ),
+                                              const SizedBox(width: 5),
+                                              Text(
+                                                _speaking ? '정지' : '듣기',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: _speaking
+                                                      ? p.gold
                                                       : p.inkMuted,
                                                 ),
                                               ),

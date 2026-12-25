@@ -19,6 +19,10 @@
 - **온디바이스 음성 인식**
   - Android / iOS: `speech_to_text` (연속 받아쓰기 자동 재시작 및 한국어 로케일 자동 선택)
   - Windows: 로컬 `whisper.cpp` (`ggml-base.bin` 1회 자동 다운로드, 무음 감지, 취소/타임아웃 지원, 정답 텍스트 프롬프트 누출 방지)
+- **소리내어 성경 읽기 (오프라인 TTS)**
+  - 네이티브 OS TTS (`flutter_tts`: Android TextToSpeech · iOS AVSpeechSynthesizer · Windows WinRT/SAPI) 사용
+  - 구절별 듣기, 연속 낭독, 속도(`0.8× ~ 1.4×`), 반복(`1회 / 3회 / 무한`), 번호 읽기, 한국어 음성 선택 지원
+  - Windows에서 한국어 음성이 보이지 않으면 `설정 > 시간 및 언어 > 언어 및 지역 > 한국어 > 음성 옵션`에서 추가 가능
 
 ## 개발 및 검증
 
