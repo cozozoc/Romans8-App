@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart';
+import '../models/bible_book.dart';
 import 'windows_whisper_service.dart';
 
 class SpeechService {
@@ -38,9 +39,11 @@ class SpeechService {
     return '${_committedSegments.join(' ')} $_currentUtterance';
   }
 
-  Future<WhisperDiagnostics?> getWindowsWhisperDiagnostics() async {
+  Future<WhisperDiagnostics?> getWindowsWhisperDiagnostics({
+    WhisperModelTier tier = WhisperModelTier.balanced,
+  }) async {
     if (!_useWindowsWhisper) return null;
-    return _winWhisper.getDiagnostics();
+    return _winWhisper.getDiagnostics(tier: tier);
   }
 
   Future<bool> ensureInitialized() async {
@@ -202,6 +205,7 @@ class SpeechService {
     void Function(double? progress, String status)? onStatus,
     String localeId = 'ko_KR',
     bool continuous = false,
+    WhisperModelTier whisperModelTier = WhisperModelTier.balanced,
   }) async {
     final sessionId = ++_sessionId;
     _committedSegments.clear();
@@ -214,7 +218,10 @@ class SpeechService {
 
     if (_useWindowsWhisper) {
       _shouldKeepListening = true;
-      final ok = await _winWhisper.startRecording(onStatus: onStatus);
+      final ok = await _winWhisper.startRecording(
+        tier: whisperModelTier,
+        onStatus: onStatus,
+      );
       if (!ok || sessionId != _sessionId) {
         if (sessionId == _sessionId) _shouldKeepListening = false;
         return false;
@@ -264,13 +271,17 @@ class SpeechService {
 
   Future<String> stopAndTranscribe({
     void Function(double? progress, String status)? onStatus,
+    WhisperModelTier? whisperModelTier,
   }) async {
     _shouldKeepListening = false;
     _paused = false;
     _sessionId++;
 
     if (_useWindowsWhisper) {
-      return _winWhisper.stopAndTranscribe(onStatus: onStatus);
+      return _winWhisper.stopAndTranscribe(
+        tier: whisperModelTier,
+        onStatus: onStatus,
+      );
     }
     try {
       if (_stt.isListening) {

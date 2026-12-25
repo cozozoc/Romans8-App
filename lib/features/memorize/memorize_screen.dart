@@ -577,11 +577,149 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                               },
                       ),
                     ),
+                    if (_speech.isBatchWhisper) ...[
+                      const SizedBox(height: 18),
+                      Text(
+                        '음성 인식 모델 (Windows 오프라인)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: p.inkMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      PillSegment<WhisperModelTier>(
+                        height: 38,
+                        value: widget.controller.settings.whisperModelTier,
+                        onChanged: (tier) {
+                          final s = widget.controller.settings;
+                          widget.controller.updateSettings(
+                            s.copyWith(whisperModelTier: tier),
+                          );
+                          setState(() {});
+                          sheetSetState(() {});
+                        },
+                        options: const [
+                          PillSegmentOption(
+                            value: WhisperModelTier.fast,
+                            label: '빠름 · 141MB',
+                          ),
+                          PillSegmentOption(
+                            value: WhisperModelTier.balanced,
+                            label: '추천 · 181MB',
+                          ),
+                          PillSegmentOption(
+                            value: WhisperModelTier.accurate,
+                            label: 'Turbo · 547MB',
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        switch (widget.controller.settings.whisperModelTier) {
+                          WhisperModelTier.fast =>
+                            'base 모델: 속도가 빠르지만 성경 고어체 오인식이 있을 수 있습니다.',
+                          WhisperModelTier.balanced =>
+                            'small-q5_1 모델: 속도와 한국어 성경 인식 정확도의 균형 모델 (기본 추천).',
+                          WhisperModelTier.accurate =>
+                            'large-v3-turbo 모델: 한국어 성경 어휘에 가장 정확합니다 (최초 1회 547MB 다운로드).',
+                        },
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: p.inkFaint,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
             );
           },
+        );
+      },
+    );
+  }
+
+  Future<void> _showTranscriptDialog(VerseEntry cur) async {
+    if (_spoken.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final p = ctx.palette;
+        return AlertDialog(
+          title: Text(
+            '인식 결과 비교 · ${cur.label}',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: p.ink,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '인식된 문장',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: p.accent,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: p.recessed,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: SelectableText(
+                    _spoken,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.55,
+                      color: p.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '원본 말씀',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: p.gold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: p.goldSoft,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: SelectableText(
+                    cur.text,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.55,
+                      color: p.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('닫기'),
+            ),
+          ],
         );
       },
     );
@@ -823,6 +961,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
     });
     try {
       final ok = await _speech.startListening(
+        whisperModelTier: widget.controller.settings.whisperModelTier,
         onStatus: (p, msg) {
           if (!mounted) return;
           setState(() {
@@ -1577,23 +1716,31 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                         ),
                                       const SizedBox(width: 8),
                                       Expanded(
-                                        child: Text(
-                                          _statusMsg.isNotEmpty
-                                              ? _statusMsg
-                                              : (isKeyboard &&
-                                                      _blankFeedback.isNotEmpty
-                                                  ? _blankFeedback
-                                                  : (_spoken.isEmpty
-                                                      ? '말씀을 천천히 암송해 주세요…'
-                                                      : _spoken)),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: _activeBlankError
-                                                ? p.danger
-                                                : p.ink,
-                                            fontWeight: FontWeight.w600,
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: _spoken.isNotEmpty
+                                              ? () => _showTranscriptDialog(cur)
+                                              : null,
+                                          child: Text(
+                                            _statusMsg.isNotEmpty
+                                                ? _statusMsg
+                                                : (isKeyboard &&
+                                                        _blankFeedback
+                                                            .isNotEmpty
+                                                    ? _blankFeedback
+                                                    : (_spoken.isEmpty
+                                                        ? '말씀을 천천히 암송해 주세요…'
+                                                        : _spoken)),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: _activeBlankError
+                                                  ? p.danger
+                                                  : p.ink,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
                                       ),

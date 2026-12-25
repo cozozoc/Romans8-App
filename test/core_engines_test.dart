@@ -326,12 +326,63 @@ void main() {
         ttsRepeatCount: 0,
         ttsSpeed: 2.5,
         practiceInputMode: PracticeInputMode.keyboard,
+        whisperModelTier: WhisperModelTier.accurate,
       ));
       final reloaded = await store.load();
       expect(reloaded.blankLevel, 0);
       expect(reloaded.ttsRepeatCount, 0);
       expect(reloaded.ttsSpeed, 1.6);
       expect(reloaded.practiceInputMode, PracticeInputMode.keyboard);
+      expect(reloaded.whisperModelTier, WhisperModelTier.accurate);
+    });
+
+    test('phonetic Korean voice grading accurately scores real STT output', () {
+      expect(
+        KaraokeEngine.toPhoneticKorean('복있는'),
+        KaraokeEngine.toPhoneticKorean('보긴는'),
+      );
+      expect(
+        KaraokeEngine.toPhoneticKorean('악인들의'),
+        KaraokeEngine.toPhoneticKorean('아긴들의'),
+      );
+      expect(
+        KaraokeEngine.toPhoneticKorean('앉지'),
+        KaraokeEngine.toPhoneticKorean('안찌'),
+      );
+      expect(
+        KaraokeEngine.toPhoneticKorean('없나니'),
+        KaraokeEngine.toPhoneticKorean('엄나니'),
+      );
+      expect(
+        KaraokeEngine.toPhoneticKorean('같이'),
+        KaraokeEngine.toPhoneticKorean('가치'),
+      );
+
+      const psalm1 = [
+        VerseEntry(
+          bookKey: 'psalms-1',
+          verseNum: 1,
+          label: '시편 1편 1절',
+          text: '복 있는 사람은 악인들의 꾀를 따르지 아니하며 죄인들의 길에 서지 아니하며 오만한 자들의 자리에 앉지 아니하고',
+        ),
+        VerseEntry(
+          bookKey: 'psalms-1',
+          verseNum: 3,
+          label: '시편 1편 3절',
+          text: '그는 시냇가에 심은 나무가 철을 따라 열매를 맺으며 그 잎사귀가 마르지 아니함 같으니 그가 하는 모든 일이 다 형통하리로다',
+        ),
+      ];
+      // Typical raw Korean STT output with liaison, nasalization, and vowel shifts.
+      const spoken =
+          '보긴는 사람은 아긴들의 궤를 따르지 아니하며 제인들의 기레 서지 아니하며 오만환 자들의 자리에 안지 아니하고 '
+          '그는 신액가에 심은 나무가 처를 따라 열매를 매즈며 그 입사귀가 마르지 아니함 가트니 그가 하는 모든 이리 다 형통하리로다';
+      final report = KaraokeEngine.gradePassage(
+        psalm1,
+        spoken,
+        elapsedSeconds: 20,
+      );
+      expect(report.passedCount, 2);
+      expect(report.overallAccuracy, greaterThanOrEqualTo(0.95));
     });
 
     test('strict keyboard grading rejects typos while ignoring punctuation',

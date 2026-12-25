@@ -19,12 +19,19 @@ class SettingsStore {
   static const _kTtsReadLabel = 'ttsReadLabel';
   static const _kTtsVoice = 'ttsVoiceName';
   static const _kPracticeInput = 'practiceInputMode';
+  static const _kWhisperTier = 'whisperModelTier';
 
   Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
     final dispStr = prefs.getString(_kDisplay) ?? 'full';
     final viewStr = prefs.getString(_kView) ?? 'cumulative';
     final inputStr = prefs.getString(_kPracticeInput) ?? 'voice';
+    final tierStr = prefs.getString(_kWhisperTier) ?? 'balanced';
+    final tier = switch (tierStr) {
+      'fast' => WhisperModelTier.fast,
+      'accurate' => WhisperModelTier.accurate,
+      _ => WhisperModelTier.balanced,
+    };
     final storedBook = prefs.getString(_kBook) ?? AppSettings.defaultBookKey;
     final normalizedBook =
         storedBook == 'romans8' ? AppSettings.defaultBookKey : storedBook;
@@ -71,6 +78,7 @@ class SettingsStore {
       practiceInputMode: inputStr == 'keyboard'
           ? PracticeInputMode.keyboard
           : PracticeInputMode.voice,
+      whisperModelTier: tier,
     );
   }
 
@@ -101,5 +109,6 @@ class SettingsStore {
       _kPracticeInput,
       s.practiceInputMode == PracticeInputMode.keyboard ? 'keyboard' : 'voice',
     );
+    await prefs.setString(_kWhisperTier, s.whisperModelTier.name);
   }
 }
