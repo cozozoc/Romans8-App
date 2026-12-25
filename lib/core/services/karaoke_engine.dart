@@ -100,6 +100,26 @@ class PassageGradeReport {
   });
 }
 
+class ReadingCursorState {
+  final Set<int> readWordIndices;
+  final int nextWordIdx; // Token index to read next, or -1 if verse complete
+  final int matchedWords;
+  final int totalWords;
+  final bool verseComplete;
+  final int consumedNormChars;
+
+  const ReadingCursorState({
+    this.readWordIndices = const {},
+    this.nextWordIdx = -1,
+    this.matchedWords = 0,
+    this.totalWords = 0,
+    this.verseComplete = false,
+    this.consumedNormChars = 0,
+  });
+
+  double get progress => totalWords == 0 ? 1.0 : matchedWords / totalWords;
+}
+
 class _MatchHit {
   final int index;
   final int length;
@@ -704,6 +724,136 @@ class KaraokeEngine {
       passedCount: passedCount,
       elapsedSeconds: elapsedSeconds,
       spokenTranscript: cleanedInput,
+    );
+  }
+
+  /// Tracks a live microphone transcript against a single [verse] to highlight
+  /// confirmed read words, point the cursor at the next unread word, and
+  /// detect when the reader has finished the verse (advancing seamlessly into
+  /// [nextVerse] when supplied).
+  static ReadingCursorState trackReadingCursor(
+    VerseEntry verse,
+    String spokenTail, {
+    VerseEntry? nextVerse,
+  }) {
+    final tokens = BlankEngine.splitWords(verse.text);
+    final wordPositions = <int>[];
+    final normWords = <String>[];
+    final wordRanges = <(int start, int end)>[];
+    final vBuf = StringBuffer();
+    int vNormLen = 0;
+
+    for (int ti = 0; ti < tokens.length; ti++) {
+      final w = tokens[ti];
+      if (w == '/') continue;
+      final nw = normalizeKorean(w);
+      if (nw.isEmpty) continue;
+      wordPositions.add(ti);
+      normWords.add(nw);
+      final start = vNormLen;
+      vBuf.write(nw);
+      vNormLen += nw.length;
+      wordRanges.add((start, vNormLen));
+    }
+
+    final totalWords = wordPositions.length;
+    if (totalWords == 0) {
+      return const ReadingCursorState(verseComplete: true);
+    }
+
+    final cleanSpoken = normalizeKorean(stripWhisperArtifacts(spokenTail));
+    if (cleanSpoken.isEmpty) {
+      return ReadingCursorState(
+        nextWordIdx: wordPositions.first,
+        totalWords: totalWords,
+      );
+    }
+
+    final phonSpoken = toPhoneticKorean(cleanSpoken);
+    final phonVerseAll = toPhoneticKorean(vBuf.toString());
+    final matchWords = [
+      for (final (s, e) in wordRanges) phonVerseAll.substring(s, e),
+    ];
+
+    int cursor = 0;
+    int matched = 0;
+    int lastMatchedWi = -1;
+    final readIndices = <int>{};
+
+    for (int wi = 0; wi < totalWords; wi++) {
+      if (cursor >= phonSpoken.length) break;
+      final mw = matchWords[wi];
+      final nw = normWords[wi];
+      final isFirst = matched == 0;
+
+      final int lookahead;
+      if (isFirst) {
+        lookahead = mw.length <= 1 ? 24 : (mw.length == 2 ? 32 : 48);
+      } else if (mw.length <= 1) {
+        lookahead = 8;
+      } else if (mw.length == 2) {
+        lookahead = 16;
+      } else {
+        lookahead = max(20, mw.length * 2 + 12);
+      }
+
+      final windowEnd = (cursor + lookahead).clamp(cursor, phonSpoken.length);
+      final phonSlice = phonSpoken.substring(cursor, windowEnd);
+      var hit = _findWordInSlice(
+        phonSlice,
+        mw,
+        allowFuzzy: mw.length >= 2,
+        fuzzyThreshold: 0.82,
+      );
+      if (hit == null && nw != mw) {
+        final rawSlice = cleanSpoken.substring(cursor, windowEnd);
+        hit = _findWordInSlice(rawSlice, nw, allowFuzzy: false);
+      }
+      if (hit != null) {
+        readIndices.add(wordPositions[wi]);
+        matched++;
+        lastMatchedWi = wi;
+        cursor = cursor + hit.index + hit.length;
+      }
+    }
+
+    final acc = matched / totalWords;
+    bool complete = false;
+    if (totalWords <= 2) {
+      complete = matched == totalWords;
+    } else if (lastMatchedWi == totalWords - 1 && acc >= 0.65) {
+      complete = true;
+    } else if (lastMatchedWi >= totalWords - 2 && acc >= 0.85) {
+      complete = true;
+    } else if (nextVerse != null && acc >= 0.60 && cursor < phonSpoken.length) {
+      // Detect seamless spillover into the opening two words of the next verse.
+      final nextWords = BlankEngine.splitWords(nextVerse.text)
+          .where((w) => w != '/')
+          .map(normalizeKorean)
+          .where((w) => w.isNotEmpty)
+          .toList();
+      if (nextWords.length >= 2) {
+        final nextPhonPair = toPhoneticKorean('${nextWords[0]}${nextWords[1]}');
+        if (nextPhonPair.length >= 4 &&
+            phonSpoken.substring(cursor).contains(nextPhonPair)) {
+          complete = true;
+        }
+      }
+    }
+
+    final nextWordIdx = complete
+        ? -1
+        : (lastMatchedWi + 1 < totalWords
+            ? wordPositions[lastMatchedWi + 1]
+            : -1);
+
+    return ReadingCursorState(
+      readWordIndices: readIndices,
+      nextWordIdx: nextWordIdx,
+      matchedWords: matched,
+      totalWords: totalWords,
+      verseComplete: complete,
+      consumedNormChars: cursor,
     );
   }
 }

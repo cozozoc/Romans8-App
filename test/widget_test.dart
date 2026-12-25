@@ -64,7 +64,7 @@ void main() {
     expect(find.text('소리내어 읽기'), findsOneWidget);
     expect(find.text('말씀 서재'), findsOneWidget);
     expect(find.text('북마크 모음 암송'), findsOneWidget);
-    expect(find.text('낭독'), findsOneWidget);
+    expect(find.text('읽기'), findsOneWidget);
 
     await tester.ensureVisible(find.text('전체 누적 보기'));
     await tester.pumpAndSettle();
@@ -114,7 +114,7 @@ void main() {
     expect(find.text('북마크 모음 암송'), findsOneWidget);
     expect(find.text('빈칸 암송'), findsOneWidget);
     expect(find.text('시간 완주'), findsOneWidget);
-    expect(find.text('낭독'), findsOneWidget);
+    expect(find.text('읽기'), findsOneWidget);
   });
 
   testWidgets(
@@ -189,7 +189,7 @@ void main() {
   });
 
   testWidgets(
-      'ReadAloudScreen renders verses and persists speed, repeat, and read-label settings',
+      'ReadAloudScreen renders voice-tracked reading cursor and navigates verses',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final controller = AppController(repository: _FakeBibleRepository());
@@ -200,33 +200,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('소리내어 읽기 · 1/2'), findsOneWidget);
-    expect(find.text('1.0×'), findsOneWidget);
-    expect(find.text('1회 읽기'), findsOneWidget);
-    expect(find.text('번호 읽기'), findsOneWidget);
-
-    await tester.tap(find.text('1.0×'));
-    await tester.pumpAndSettle();
-    expect(controller.settings.ttsSpeed, 1.2);
-    expect(find.text('1.2×'), findsOneWidget);
-
-    await tester.tap(find.text('1회 읽기'));
-    await tester.pumpAndSettle();
-    expect(controller.settings.ttsRepeatCount, 3);
-    expect(find.text('3회 반복'), findsOneWidget);
-
-    await tester.tap(find.text('3회 반복'));
-    await tester.pumpAndSettle();
-    expect(controller.settings.ttsRepeatCount, 0);
-    expect(find.text('무한 반복'), findsOneWidget);
-
-    await tester.tap(find.text('번호 읽기'));
-    await tester.pumpAndSettle();
-    expect(controller.settings.ttsReadLabel, isTrue);
+    expect(find.text('소리내어 읽기 · 읽음 0/2절'), findsOneWidget);
+    expect(find.text('마이크로 읽기 시작'), findsOneWidget);
+    expect(find.text('1절'), findsOneWidget);
 
     await tester.tap(find.byTooltip('다음 구절'));
     await tester.pumpAndSettle();
-    expect(find.text('소리내어 읽기 · 2/2'), findsOneWidget);
+    expect(find.text('2절'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('처음부터 다시 읽기'));
+    await tester.pumpAndSettle();
+    expect(find.text('소리내어 읽기 · 읽음 0/2절'), findsOneWidget);
   });
 
   testWidgets('ReadAloudScreen shows empty state safely when no verses exist',
