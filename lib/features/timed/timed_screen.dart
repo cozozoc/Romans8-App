@@ -462,7 +462,7 @@ class _TimedScreenState extends State<TimedScreen>
               ),
               Text(
                 widget.overrideVerses != null
-                    ? '${isCum ? "전체 누적" : "한 절씩"} · ${_activeVi + 1}/${_verses.length}'
+                    ? '${_verses[_activeVi].label} (${_activeVi + 1}/${_verses.length}) · ${isCum ? "누적" : "한 절"}'
                     : '${_verses[_activeVi].verseNum}${book.itemUnit} (${_activeVi + 1}/${_verses.length}) · ${isCum ? "누적" : "한 절"}',
                 style: TextStyle(
                   fontSize: 11.5,
@@ -691,13 +691,18 @@ class _TimedScreenState extends State<TimedScreen>
                                           color: p.goldSoft,
                                           borderRadius:
                                               BorderRadius.circular(999),
+                                          border: Border.all(
+                                            color:
+                                                p.gold.withValues(alpha: 0.45),
+                                          ),
                                         ),
                                         child: Text(
                                           _schedule.verses[_activeVi].label,
                                           style: TextStyle(
-                                            fontSize: 13,
+                                            fontSize: 14.5,
                                             fontWeight: FontWeight.w800,
                                             color: p.gold,
+                                            fontFeatures: AppTheme.tabular,
                                           ),
                                         ),
                                       ),
@@ -732,7 +737,12 @@ class _TimedScreenState extends State<TimedScreen>
                   // Floating Bottom Focus Dock
                   Container(
                     margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    padding: const EdgeInsets.all(14),
+                    padding: EdgeInsets.fromLTRB(
+                      14,
+                      _isKeyboard ? 18 : 14,
+                      14,
+                      14,
+                    ),
                     decoration: BoxDecoration(
                       color: p.surface,
                       borderRadius: BorderRadius.circular(24),
@@ -760,6 +770,16 @@ class _TimedScreenState extends State<TimedScreen>
                             ),
                             decoration: InputDecoration(
                               isDense: true,
+                              labelText:
+                                  '${_verses[_activeVi].label} (${_activeVi + 1}/${_verses.length})',
+                              floatingLabelBehavior:
+                                  FloatingLabelBehavior.always,
+                              labelStyle: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: _paused ? p.inkFaint : p.gold,
+                                fontFeatures: AppTheme.tabular,
+                              ),
                               hintText: _paused
                                   ? '일시정지됨 · 계속을 눌러 입력을 이어갑니다.'
                                   : '흐름에 맞춰 말씀을 키보드로 입력해 보세요…',
@@ -776,7 +796,7 @@ class _TimedScreenState extends State<TimedScreen>
                               fillColor: p.recessed,
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 12,
-                                vertical: 11,
+                                vertical: 12,
                               ),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(14),

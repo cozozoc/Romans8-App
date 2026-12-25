@@ -274,6 +274,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.settings.practiceInputMode, PracticeInputMode.keyboard);
     expect(find.text('Lv.1 · 빈칸 입력'), findsOneWidget);
+    expect(
+      find.text('${verse.label} · 빈칸 1/${blankIndices.length}'),
+      findsOneWidget,
+    );
 
     // Wrong answer gives feedback and reduces first-try score.
     await tester.enterText(find.byType(TextField), '틀린단어');
@@ -302,6 +306,7 @@ void main() {
     Navigator.of(tester.element(find.text('연습 설정'))).pop();
     await tester.pumpAndSettle();
 
+    expect(find.text(verse.label), findsOneWidget);
     await tester.enterText(find.byType(TextField), verse.text);
     await tester.tap(find.text('채점'));
     await tester.pumpAndSettle();
@@ -325,16 +330,17 @@ void main() {
       ),
     );
 
-    final firstText = controller.selectedVerses.first.text;
+    final firstVerse = controller.selectedVerses.first;
     await tester.pumpWidget(
       MaterialApp(home: TimedScreen(controller: controller)),
     );
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('${firstVerse.label} (1/2)'), findsOneWidget);
     expect(find.text('끝내고 채점'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), firstText);
+    await tester.enterText(find.byType(TextField), firstVerse.text);
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text('끝내고 채점'));
     await tester.pumpAndSettle();
