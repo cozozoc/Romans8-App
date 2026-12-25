@@ -474,7 +474,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       _heroMetaChip(
                         p,
                         Icons.grid_view_rounded,
-                        'Lv.${s.blankLevel} · ${s.blankLevel * 20}%',
+                        s.blankLevel == 0
+                            ? 'Lv.0 · 전체'
+                            : 'Lv.${s.blankLevel} · ${s.blankLevel * 20}%',
                       ),
                       const SizedBox(width: 8),
                       _heroMetaChip(
@@ -688,27 +690,49 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const Spacer(),
-              Text(
-                '${verses.length}${book.itemUnit} · 초당 $sylPerSec음절',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: p.inkMuted,
-                  fontFeatures: AppTheme.tabular,
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3),
+                decoration: BoxDecoration(
+                  color: p.recessed,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${verses.length}${book.itemUnit} · 초당 $sylPerSec음절',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: p.inkMuted,
+                    fontFeatures: AppTheme.tabular,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 16),
 
-          // Range selector pills
-          Text(
-            '암송 범위',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: p.inkMuted,
-            ),
+          // Group 1: Shared Range & Blank Difficulty
+          Row(
+            children: [
+              Text(
+                '암송 범위',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${s.startVerse} — ${s.endVerse}${book.itemUnit}',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: p.inkMuted,
+                  fontFeatures: AppTheme.tabular,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 7),
           Row(
@@ -755,14 +779,37 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Blank difficulty track
-          Text(
-            '빈칸 난이도',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: p.inkMuted,
-            ),
+          Row(
+            children: [
+              Text(
+                '빈칸 난이도',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink,
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8.5, vertical: 2.5),
+                decoration: BoxDecoration(
+                  color: p.accentSoft,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  s.blankLevel == 0
+                      ? 'Lv.0 · 전체 보기'
+                      : 'Lv.${s.blankLevel} · ${s.blankLevel * 20}%',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: p.accent,
+                    fontFeatures: AppTheme.tabular,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 7),
           LevelTrack(
@@ -773,154 +820,179 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Divider
-          Container(height: 1, color: p.border),
-          const SizedBox(height: 14),
-
-          // Timed duration controls
-          Row(
-            children: [
-              Text(
-                '시간 완주 목표',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: p.inkMuted,
-                ),
-              ),
-              const Spacer(),
-              InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: verses.isEmpty ? null : () => _setTimedSeconds(recSec),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-                  decoration: BoxDecoration(
-                    color: p.goldSoft,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: p.gold.withValues(alpha: 0.3)),
-                  ),
-                  child: Text(
-                    '추천 ${_formatClock(recSec)} 적용',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: p.gold,
-                      fontFeatures: AppTheme.tabular,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
+          // Group 2: Visually separated Timed Mode sub-card
           Container(
-            padding: const EdgeInsets.all(6),
+            padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: p.recessed,
-              borderRadius: BorderRadius.circular(14),
+              color: p.recessed.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: p.border),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _stepButton(
-                  p,
-                  '-30초',
-                  totalSec <= 30 ? null : () => _setTimedSeconds(totalSec - 30),
-                ),
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      _formatClock(totalSec),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.timer_outlined,
+                      size: 15,
+                      color: p.gold,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      '시간 완주 설정',
                       style: TextStyle(
-                        fontSize: 19,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w800,
                         color: p.ink,
-                        letterSpacing: 0.4,
-                        fontFeatures: AppTheme.tabular,
                       ),
                     ),
+                    const Spacer(),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: verses.isEmpty
+                          ? null
+                          : () => _setTimedSeconds(recSec),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.goldSoft,
+                          borderRadius: BorderRadius.circular(999),
+                          border:
+                              Border.all(color: p.gold.withValues(alpha: 0.35)),
+                        ),
+                        child: Text(
+                          '추천 ${_formatClock(recSec)} 적용',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: p.gold,
+                            fontFeatures: AppTheme.tabular,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Row(
+                    children: [
+                      _stepButton(
+                        p,
+                        '-30초',
+                        totalSec <= 30
+                            ? null
+                            : () => _setTimedSeconds(totalSec - 30),
+                      ),
+                      Expanded(
+                        child: Center(
+                          child: Text(
+                            _formatClock(totalSec),
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              color: p.ink,
+                              letterSpacing: 0.4,
+                              fontFeatures: AppTheme.tabular,
+                            ),
+                          ),
+                        ),
+                      ),
+                      _stepButton(
+                        p,
+                        '+30초',
+                        totalSec >= 3570
+                            ? null
+                            : () => _setTimedSeconds(totalSec + 30),
+                      ),
+                    ],
                   ),
                 ),
-                _stepButton(
-                  p,
-                  '+30초',
-                  totalSec >= 3570
-                      ? null
-                      : () => _setTimedSeconds(totalSec + 30),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    for (final sec in [300, 360, 420, 480]) ...[
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => _setTimedSeconds(sec),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.symmetric(vertical: 6.5),
+                            decoration: BoxDecoration(
+                              color:
+                                  totalSec == sec ? p.accentSoft : p.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: totalSec == sec
+                                    ? p.accent.withValues(alpha: 0.45)
+                                    : p.border,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '${sec ~/ 60}분',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: totalSec == sec
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: totalSec == sec ? p.accent : p.inkMuted,
+                                fontFeatures: AppTheme.tabular,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (sec != 480) const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 10),
+                PillSegment<TimedDisplayMode>(
+                  height: 38,
+                  value: s.timedDisplayMode,
+                  options: const [
+                    PillSegmentOption(
+                      value: TimedDisplayMode.full,
+                      label: '가사 전체 보기',
+                    ),
+                    PillSegmentOption(
+                      value: TimedDisplayMode.blanks,
+                      label: '빈칸 난이도 적용',
+                    ),
+                  ],
+                  onChanged: (val) => controller
+                      .updateSettings(s.copyWith(timedDisplayMode: val)),
+                ),
+                const SizedBox(height: 7),
+                PillSegment<TimedViewMode>(
+                  height: 38,
+                  value: s.timedViewMode,
+                  options: const [
+                    PillSegmentOption(
+                      value: TimedViewMode.single,
+                      label: '한 절씩 보기',
+                    ),
+                    PillSegmentOption(
+                      value: TimedViewMode.cumulative,
+                      label: '전체 누적 보기',
+                    ),
+                  ],
+                  onChanged: (val) =>
+                      controller.updateSettings(s.copyWith(timedViewMode: val)),
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              for (final sec in [300, 360, 420, 480]) ...[
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => _setTimedSeconds(sec),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      padding: const EdgeInsets.symmetric(vertical: 6.5),
-                      decoration: BoxDecoration(
-                        color: totalSec == sec ? p.accentSoft : Colors.transparent,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: totalSec == sec
-                              ? p.accent.withValues(alpha: 0.45)
-                              : p.border,
-                        ),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        '${sec ~/ 60}분',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: totalSec == sec
-                              ? FontWeight.w800
-                              : FontWeight.w600,
-                          color: totalSec == sec ? p.accent : p.inkMuted,
-                          fontFeatures: AppTheme.tabular,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (sec != 480) const SizedBox(width: 6),
-              ],
-            ],
-          ),
-          const SizedBox(height: 12),
-          PillSegment<TimedDisplayMode>(
-            value: s.timedDisplayMode,
-            options: const [
-              PillSegmentOption(
-                value: TimedDisplayMode.full,
-                label: '가사 전체 보기',
-              ),
-              PillSegmentOption(
-                value: TimedDisplayMode.blanks,
-                label: '빈칸 난이도 적용',
-              ),
-            ],
-            onChanged: (val) => controller
-                .updateSettings(s.copyWith(timedDisplayMode: val)),
-          ),
-          const SizedBox(height: 8),
-          PillSegment<TimedViewMode>(
-            value: s.timedViewMode,
-            options: const [
-              PillSegmentOption(
-                value: TimedViewMode.single,
-                label: '한 절씩 보기',
-              ),
-              PillSegmentOption(
-                value: TimedViewMode.cumulative,
-                label: '전체 누적 보기',
-              ),
-            ],
-            onChanged: (val) =>
-                controller.updateSettings(s.copyWith(timedViewMode: val)),
           ),
         ],
       ),

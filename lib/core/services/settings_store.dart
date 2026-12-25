@@ -54,7 +54,7 @@ class SettingsStore {
       bookKey: normalizedBook,
       startVerse: prefs.getInt(_kStart) ?? 1,
       endVerse: prefs.getInt(_kEnd) ?? 39,
-      blankLevel: (prefs.getInt(_kLevel) ?? 2).clamp(1, 5),
+      blankLevel: (prefs.getInt(_kLevel) ?? 2).clamp(0, 5),
       timedMinutes: (prefs.getInt(_kMin) ?? 6).clamp(0, 60),
       timedSeconds: (prefs.getInt(_kSec) ?? 0).clamp(0, 59),
       timedDisplayMode:

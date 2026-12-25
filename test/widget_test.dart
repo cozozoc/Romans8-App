@@ -117,8 +117,13 @@ void main() {
     expect(find.text('낭독'), findsOneWidget);
   });
 
-  testWidgets('MemorizeScreen supports choseong hint and inline LevelTrack',
+  testWidgets(
+      'MemorizeScreen supports verse strip, choseong quick toggle, and settings sheet with Lv.0..5',
       (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     SharedPreferences.setMockInitialValues({});
     final controller = AppController(repository: _FakeBibleRepository());
     await controller.init();
@@ -129,10 +134,25 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('듣기'), findsOneWidget);
+    expect(find.text('1절'), findsAtLeastNWidgets(1));
+    expect(find.text('2절'), findsOneWidget);
 
-    await tester.tap(find.text('초성 힌트'));
+    await tester.tap(find.text('2절'));
+    await tester.pumpAndSettle();
+    expect(find.text('2절 (2/2)'), findsOneWidget);
+
+    await tester.tap(find.text('초성'));
     await tester.pumpAndSettle();
     expect(find.textContaining('· ·'), findsNothing);
+
+    await tester.tap(find.byTooltip('연습 설정'));
+    await tester.pumpAndSettle();
+    expect(find.text('연습 설정'), findsOneWidget);
+    expect(find.text('Lv.0'), findsOneWidget);
+
+    await tester.tap(find.text('Lv.0'));
+    await tester.pumpAndSettle();
+    expect(controller.settings.blankLevel, 0);
 
     await tester.tap(find.text('Lv.5'));
     await tester.pumpAndSettle();
@@ -253,8 +273,7 @@ void main() {
     await tester.tap(find.text('키보드'));
     await tester.pumpAndSettle();
     expect(controller.settings.practiceInputMode, PracticeInputMode.keyboard);
-    expect(find.text('빈칸 입력'), findsOneWidget);
-    expect(find.text('전체 입력'), findsOneWidget);
+    expect(find.text('Lv.1 · 빈칸 입력'), findsOneWidget);
 
     // Wrong answer gives feedback and reduces first-try score.
     await tester.enterText(find.byType(TextField), '틀린단어');
@@ -273,9 +292,16 @@ void main() {
         (((blankIndices.length - 1) / blankIndices.length) * 100).round();
     expect(controller.bestAccuracyFor('romans-8', 1), expectedPct);
 
-    // Switch to full-verse typing and grade strictly.
+    // Switch to full-verse typing via 연습 설정 sheet and grade strictly.
+    await tester.tap(find.byTooltip('연습 설정'));
+    await tester.pumpAndSettle();
+    expect(find.text('빈칸 입력'), findsOneWidget);
+    expect(find.text('전체 입력'), findsOneWidget);
     await tester.tap(find.text('전체 입력'));
     await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.text('연습 설정'))).pop();
+    await tester.pumpAndSettle();
+
     await tester.enterText(find.byType(TextField), verse.text);
     await tester.tap(find.text('채점'));
     await tester.pumpAndSettle();

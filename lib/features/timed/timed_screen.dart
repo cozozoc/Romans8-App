@@ -461,10 +461,12 @@ class _TimedScreenState extends State<TimedScreen>
                 ),
               ),
               Text(
-                '${isCum ? "전체 누적" : "한 절씩"} · ${_activeVi + 1}/${_verses.length}',
+                widget.overrideVerses != null
+                    ? '${isCum ? "전체 누적" : "한 절씩"} · ${_activeVi + 1}/${_verses.length}'
+                    : '${_verses[_activeVi].verseNum}${book.itemUnit} (${_activeVi + 1}/${_verses.length}) · ${isCum ? "누적" : "한 절"}',
                 style: TextStyle(
                   fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
                   color: p.inkMuted,
                   fontFeatures: AppTheme.tabular,
                 ),
@@ -574,27 +576,57 @@ class _TimedScreenState extends State<TimedScreen>
                                     SizedBox(
                                       width: widget.overrideVerses != null
                                           ? 110
-                                          : 46,
-                                      child: Text(
-                                        widget.overrideVerses != null
-                                            ? vs.label
-                                            : '${vs.verseNum}${book.itemUnit}',
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: isActive ? 13 : 12,
-                                          fontWeight: FontWeight.w800,
-                                          color: isActive
-                                              ? p.gold
-                                              : (isDone
-                                                  ? p.accent
-                                                      .withValues(alpha: 0.65)
-                                                  : p.inkFaint),
-                                          fontFeatures: AppTheme.tabular,
-                                        ),
-                                      ),
+                                          : 54,
+                                      child: isActive
+                                          ? Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 3,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: p.goldSoft,
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                border: Border.all(
+                                                  color: p.gold
+                                                      .withValues(alpha: 0.45),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                widget.overrideVerses != null
+                                                    ? vs.label
+                                                    : '${vs.verseNum}${book.itemUnit}',
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: p.gold,
+                                                  fontFeatures:
+                                                      AppTheme.tabular,
+                                                ),
+                                              ),
+                                            )
+                                          : Text(
+                                              widget.overrideVerses != null
+                                                  ? vs.label
+                                                  : '${vs.verseNum}${book.itemUnit}',
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: isDone
+                                                    ? p.accent
+                                                        .withValues(alpha: 0.65)
+                                                    : p.inkFaint,
+                                                fontFeatures: AppTheme.tabular,
+                                              ),
+                                            ),
                                     ),
-                                    const SizedBox(width: 6),
+                                    const SizedBox(width: 8),
                                     Expanded(
                                       child: isActive
                                           ? Text.rich(

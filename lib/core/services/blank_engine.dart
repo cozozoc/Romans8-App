@@ -10,14 +10,15 @@ class BlankEngine {
         .toList();
   }
 
-  /// Deterministically picks word indices to blank for a verse at level 1..5.
-  /// Level 1 = 20%, Level 2 = 40%, Level 3 = 60%, Level 4 = 80%, Level 5 = 100%.
+  /// Deterministically picks word indices to blank for a verse at level 0..5.
+  /// Level 0 = 0% (full text), Level 1 = 20%, ..., Level 5 = 100%.
   static Set<int> pickBlankIndices(
     List<String> words,
     int level, {
     int seedOffset = 0,
   }) {
-    final clamped = level.clamp(1, 5);
+    final clamped = level.clamp(0, 5);
+    if (clamped <= 0) return {};
     final eligible = <int>[];
     for (int i = 0; i < words.length; i++) {
       if (words[i] != '/') eligible.add(i);
