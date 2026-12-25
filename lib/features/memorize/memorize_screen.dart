@@ -978,7 +978,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                   children: [
                     Flexible(
                       child: Text(
-                        widget.titleOverride ?? book.name,
+                        widget.overrideVerses != null ? cur.label : book.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -991,7 +991,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                     const SizedBox(width: 6),
                     Text(
                       widget.overrideVerses != null
-                          ? '${_idx + 1}/${_verses.length}'
+                          ? '(${_idx + 1}/${_verses.length})'
                           : '${cur.verseNum}${book.itemUnit} (${_idx + 1}/${_verses.length})',
                       style: TextStyle(
                         fontSize: 12,
@@ -1743,7 +1743,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 10),
+                          SizedBox(height: isKeyboard ? 14 : 10),
                           // Row 2: primary practice control
                           if (!isKeyboard)
                             Row(
@@ -1857,10 +1857,23 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                             ),
                                             decoration: InputDecoration(
                                               isDense: true,
+                                              labelText: activeBlankWordIdx >= 0
+                                                  ? '${cur.label} · 빈칸 ${activeBlankPos + 1}/${blankList.length}'
+                                                  : cur.label,
+                                              floatingLabelBehavior:
+                                                  FloatingLabelBehavior.always,
+                                              labelStyle: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: _activeBlankError
+                                                    ? p.danger
+                                                    : p.gold,
+                                                fontFeatures: AppTheme.tabular,
+                                              ),
                                               hintText: activeBlankWordIdx >= 0
                                                   ? (_showChoseong
-                                                      ? '빈칸 ${activeBlankPos + 1}/${blankList.length} · ${_blankDisplay(words[activeBlankWordIdx])}'
-                                                      : '빈칸 ${activeBlankPos + 1}/${blankList.length} 입력 (Enter)')
+                                                      ? '${_blankDisplay(words[activeBlankWordIdx])} (Enter)'
+                                                      : '빈칸 단어 입력 (Enter)')
                                                   : '빈칸 단어 입력',
                                               hintStyle: TextStyle(
                                                 fontSize: 13.5,
@@ -1871,7 +1884,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                               contentPadding:
                                                   const EdgeInsets.symmetric(
                                                 horizontal: 14,
-                                                vertical: 12,
+                                                vertical: 13,
                                               ),
                                               enabledBorder: OutlineInputBorder(
                                                 borderRadius:
@@ -1918,6 +1931,17 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                               ),
                                               decoration: InputDecoration(
                                                 isDense: true,
+                                                labelText: cur.label,
+                                                floatingLabelBehavior:
+                                                    FloatingLabelBehavior
+                                                        .always,
+                                                labelStyle: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: p.accent,
+                                                  fontFeatures:
+                                                      AppTheme.tabular,
+                                                ),
                                                 hintText: _blankLevel == 0
                                                     ? '말씀을 따라 입력해 보세요… (Ctrl+Enter)'
                                                     : '말씀 전체를 입력해 보세요… (Ctrl+Enter)',
@@ -1930,7 +1954,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                                 contentPadding:
                                                     const EdgeInsets.symmetric(
                                                   horizontal: 14,
-                                                  vertical: 11,
+                                                  vertical: 12,
                                                 ),
                                                 enabledBorder:
                                                     OutlineInputBorder(
