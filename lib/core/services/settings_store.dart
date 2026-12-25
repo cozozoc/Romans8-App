@@ -14,11 +14,17 @@ class SettingsStore {
   static const _kView = 'timedViewMode';
   static const _kBookmarks = 'bookmarks';
   static const _kBestAcc = 'verseBestAccuracy';
+  static const _kTtsSpeed = 'ttsSpeed';
+  static const _kTtsRepeat = 'ttsRepeatCount';
+  static const _kTtsReadLabel = 'ttsReadLabel';
+  static const _kTtsVoice = 'ttsVoiceName';
+  static const _kPracticeInput = 'practiceInputMode';
 
   Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
     final dispStr = prefs.getString(_kDisplay) ?? 'full';
     final viewStr = prefs.getString(_kView) ?? 'cumulative';
+    final inputStr = prefs.getString(_kPracticeInput) ?? 'voice';
     final storedBook = prefs.getString(_kBook) ?? AppSettings.defaultBookKey;
     final normalizedBook =
         storedBook == 'romans8' ? AppSettings.defaultBookKey : storedBook;
@@ -40,6 +46,9 @@ class SettingsStore {
       }
     }
 
+    final rawRepeat = prefs.getInt(_kTtsRepeat) ?? 1;
+    final validRepeat = (rawRepeat == 0 || rawRepeat == 3) ? rawRepeat : 1;
+
     return AppSettings(
       darkMode: prefs.getBool(_kDark) ?? false,
       bookKey: normalizedBook,
@@ -55,6 +64,13 @@ class SettingsStore {
           : TimedViewMode.cumulative,
       bookmarks: (prefs.getStringList(_kBookmarks) ?? const []).toSet(),
       verseBestAccuracy: bestAcc,
+      ttsSpeed: (prefs.getDouble(_kTtsSpeed) ?? 1.0).clamp(0.6, 1.6),
+      ttsRepeatCount: validRepeat,
+      ttsReadLabel: prefs.getBool(_kTtsReadLabel) ?? false,
+      ttsVoiceName: prefs.getString(_kTtsVoice) ?? '',
+      practiceInputMode: inputStr == 'keyboard'
+          ? PracticeInputMode.keyboard
+          : PracticeInputMode.voice,
     );
   }
 
@@ -77,5 +93,13 @@ class SettingsStore {
     );
     await prefs.setStringList(_kBookmarks, s.bookmarks.toList()..sort());
     await prefs.setString(_kBestAcc, jsonEncode(s.verseBestAccuracy));
+    await prefs.setDouble(_kTtsSpeed, s.ttsSpeed);
+    await prefs.setInt(_kTtsRepeat, s.ttsRepeatCount);
+    await prefs.setBool(_kTtsReadLabel, s.ttsReadLabel);
+    await prefs.setString(_kTtsVoice, s.ttsVoiceName);
+    await prefs.setString(
+      _kPracticeInput,
+      s.practiceInputMode == PracticeInputMode.keyboard ? 'keyboard' : 'voice',
+    );
   }
 }

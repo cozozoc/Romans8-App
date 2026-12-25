@@ -8,6 +8,7 @@ import '../../core/widgets/level_track.dart';
 import '../../core/widgets/pill_segment.dart';
 import '../../core/widgets/progress_ring.dart';
 import '../memorize/memorize_screen.dart';
+import '../read/read_aloud_screen.dart';
 import '../timed/timed_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -492,50 +493,49 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
                   const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        elevation: 0,
+                        minimumSize: const Size(0, 48),
+                        backgroundColor: const Color(0xFFFAF6EE),
+                        foregroundColor: const Color(0xFF1A3D37),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        textStyle: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      label: const Text(
+                        '빈칸 · 암송 연습',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: verses.isEmpty
+                          ? null
+                          : () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => MemorizeScreen(
+                                    controller: widget.controller,
+                                  ),
+                                ),
+                              );
+                            },
+                    ),
+                  ),
+                  const SizedBox(height: 9),
                   Row(
                     children: [
                       Expanded(
-                        flex: 3,
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            elevation: 0,
-                            minimumSize: const Size(0, 48),
-                            backgroundColor: const Color(0xFFFAF6EE),
-                            foregroundColor: const Color(0xFF1A3D37),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            textStyle: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14.5,
-                            ),
-                          ),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                          label: const Text(
-                            '빈칸 · 음성 암송',
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onPressed: verses.isEmpty
-                              ? null
-                              : () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => MemorizeScreen(
-                                        controller: widget.controller,
-                                      ),
-                                    ),
-                                  );
-                                },
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 2,
                         child: OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 48),
+                            minimumSize: const Size(0, 44),
                             side: BorderSide(
                               color: p.heroInk.withValues(alpha: 0.35),
                             ),
@@ -549,7 +549,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               fontSize: 13.5,
                             ),
                           ),
-                          icon: const Icon(Icons.mic_rounded, size: 18),
+                          icon: const Icon(Icons.timer_rounded, size: 17),
                           label: const Text(
                             '시간 완주',
                             maxLines: 1,
@@ -561,6 +561,48 @@ class _HomeScreenState extends State<HomeScreen> {
                                   Navigator.of(context).push(
                                     MaterialPageRoute(
                                       builder: (_) => TimedScreen(
+                                        controller: widget.controller,
+                                      ),
+                                    ),
+                                  );
+                                },
+                        ),
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 44),
+                            side: BorderSide(
+                              color: p.gold.withValues(alpha: 0.55),
+                            ),
+                            foregroundColor: p.heroInk,
+                            backgroundColor: p.gold.withValues(alpha: 0.16),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            textStyle: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          icon: Icon(
+                            Icons.volume_up_rounded,
+                            size: 17,
+                            color: p.gold,
+                          ),
+                          label: const Text(
+                            '소리내어 읽기',
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onPressed: verses.isEmpty
+                              ? null
+                              : () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => ReadAloudScreen(
                                         controller: widget.controller,
                                       ),
                                     ),
@@ -1017,6 +1059,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     backgroundColor: p.gold,
                     foregroundColor: Colors.white,
                     minimumSize: const Size(0, 42),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
                   onPressed: () {
                     Navigator.of(context).push(
@@ -1029,7 +1072,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     );
                   },
-                  child: const Text('빈칸 암송'),
+                  child: const Text(
+                    '빈칸 암송',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -1037,6 +1085,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 42),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
                     backgroundColor: p.surface.withValues(alpha: 0.7),
                     side: BorderSide(color: p.gold.withValues(alpha: 0.45)),
                   ),
@@ -1051,7 +1100,40 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     );
                   },
-                  child: const Text('시간 완주'),
+                  child: const Text(
+                    '시간 완주',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 42),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    backgroundColor: p.surface.withValues(alpha: 0.7),
+                    side: BorderSide(color: p.gold.withValues(alpha: 0.45)),
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ReadAloudScreen(
+                          controller: widget.controller,
+                          overrideVerses: items,
+                          titleOverride: '북마크 낭독',
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text(
+                    '낭독',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ],

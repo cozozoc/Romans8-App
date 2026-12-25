@@ -6,6 +6,7 @@ import 'package:romans8_app/core/services/bible_repository.dart';
 import 'package:romans8_app/core/services/blank_engine.dart';
 import 'package:romans8_app/core/services/karaoke_engine.dart';
 import 'package:romans8_app/core/services/settings_store.dart';
+import 'package:romans8_app/core/services/tts_service.dart';
 import 'package:romans8_app/core/services/windows_whisper_service.dart';
 import 'package:romans8_app/core/state/app_controller.dart';
 
@@ -301,6 +302,94 @@ void main() {
       await ctrl.recordVerseAccuracy('romans-8', 1, 0.60);
       expect(ctrl.bestAccuracyFor('romans-8', 1), 85);
       expect(ctrl.masteredCountFor(ctrl.selectedVerses), 1);
+    });
+
+    test('persists TTS settings and falls back invalid repeat count to 1',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        'ttsSpeed': 1.4,
+        'ttsRepeatCount': 7,
+        'ttsReadLabel': true,
+        'ttsVoiceName': 'Microsoft Heami - Korean',
+      });
+      final store = SettingsStore();
+      final loaded = await store.load();
+      expect(loaded.ttsSpeed, 1.4);
+      expect(loaded.ttsRepeatCount, 1);
+      expect(loaded.ttsReadLabel, isTrue);
+      expect(loaded.ttsVoiceName, 'Microsoft Heami - Korean');
+
+      await store.save(loaded.copyWith(
+        ttsRepeatCount: 0,
+        ttsSpeed: 2.5,
+        practiceInputMode: PracticeInputMode.keyboard,
+      ));
+      final reloaded = await store.load();
+      expect(reloaded.ttsRepeatCount, 0);
+      expect(reloaded.ttsSpeed, 1.6);
+      expect(reloaded.practiceInputMode, PracticeInputMode.keyboard);
+    });
+
+    test('strict keyboard grading rejects typos while ignoring punctuation',
+        () {
+      expect(KaraokeEngine.isWordExactMatch('없나니', '없나니,'), isTrue);
+      expect(KaraokeEngine.isWordExactMatch('정제함이', '정죄함이'), isFalse);
+
+      const verses = [
+        VerseEntry(
+          bookKey: 'romans-8',
+          verseNum: 1,
+          label: '로마서 8장 1절',
+          text: '그러므로 이제 그리스도 예수 안에 있는 자에게는 결코 정죄함이 없나니',
+        ),
+      ];
+      final withTypo =
+          '그러므로 이제 그리스도 예수 안에 있는 자에게는 결코 정제함이 없나니';
+      final voiceReport =
+          KaraokeEngine.gradePassage(verses, withTypo, elapsedSeconds: 5);
+      final keyReport = KaraokeEngine.gradePassage(
+        verses,
+        withTypo,
+        elapsedSeconds: 5,
+        strict: true,
+      );
+      expect(voiceReport.overallAccuracy, 1.0);
+      expect(keyReport.overallAccuracy, closeTo(0.9, 0.001));
+    });
+  });
+
+  group('TtsService', () {
+    test('maps speed multipliers to normalized native rates safely', () {
+      expect(TtsService.toNativeRate(0.8), closeTo(0.4, 0.001));
+      expect(TtsService.toNativeRate(1.0), closeTo(0.5, 0.001));
+      expect(TtsService.toNativeRate(1.4), closeTo(0.7, 0.001));
+      expect(TtsService.toNativeRate(0.1), closeTo(0.15, 0.001));
+      expect(TtsService.toNativeRate(3.0), closeTo(0.95, 0.001));
+    });
+
+    test('prepares verse text for natural Korean speech', () {
+      const verse = VerseEntry(
+        bookKey: 'training-1',
+        verseNum: 1,
+        label: '1과 구원의 확신 (요 5:24)',
+        text: '믿음은 바라는 것들의 실상이요 / 보이지 않는 것들의 증거니',
+      );
+      expect(
+        TtsService.prepareTextForSpeech(verse, readLabel: false),
+        '믿음은 바라는 것들의 실상이요. 보이지 않는 것들의 증거니',
+      );
+      expect(
+        TtsService.prepareTextForSpeech(verse, readLabel: true),
+        '1과 구원의 확신. 믿음은 바라는 것들의 실상이요. 보이지 않는 것들의 증거니',
+      );
+    });
+
+    test('formats Korean voice displayName cleanly', () {
+      const voice = TtsVoiceInfo(
+        name: 'Microsoft SunHi Online - Korean (Korea)',
+        locale: 'ko-KR',
+      );
+      expect(voice.displayName, 'SunHi Online');
     });
   });
 }

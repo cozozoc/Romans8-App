@@ -2,6 +2,8 @@ enum TimedDisplayMode { full, blanks }
 
 enum TimedViewMode { single, cumulative }
 
+enum PracticeInputMode { voice, keyboard }
+
 class VerseEntry {
   final String bookKey;
   final int verseNum;
@@ -113,6 +115,11 @@ class AppSettings {
   final TimedViewMode timedViewMode;
   final Set<String> bookmarks; // "$bookKey:$verseNum"
   final Map<String, int> verseBestAccuracy; // "$bookKey:$verseNum" -> 0..100
+  final double ttsSpeed; // 0.6 .. 1.6 (1.0 = normal)
+  final int ttsRepeatCount; // 1, 3, or 0 (infinite loop per verse)
+  final bool ttsReadLabel;
+  final String ttsVoiceName;
+  final PracticeInputMode practiceInputMode;
 
   const AppSettings({
     this.darkMode = false,
@@ -126,6 +133,11 @@ class AppSettings {
     this.timedViewMode = TimedViewMode.cumulative,
     this.bookmarks = const {},
     this.verseBestAccuracy = const {},
+    this.ttsSpeed = 1.0,
+    this.ttsRepeatCount = 1,
+    this.ttsReadLabel = false,
+    this.ttsVoiceName = '',
+    this.practiceInputMode = PracticeInputMode.voice,
   });
 
   int get timedTotalSeconds {
@@ -145,6 +157,11 @@ class AppSettings {
     TimedViewMode? timedViewMode,
     Set<String>? bookmarks,
     Map<String, int>? verseBestAccuracy,
+    double? ttsSpeed,
+    int? ttsRepeatCount,
+    bool? ttsReadLabel,
+    String? ttsVoiceName,
+    PracticeInputMode? practiceInputMode,
   }) {
     return AppSettings(
       darkMode: darkMode ?? this.darkMode,
@@ -158,6 +175,11 @@ class AppSettings {
       timedViewMode: timedViewMode ?? this.timedViewMode,
       bookmarks: bookmarks ?? this.bookmarks,
       verseBestAccuracy: verseBestAccuracy ?? this.verseBestAccuracy,
+      ttsSpeed: ttsSpeed ?? this.ttsSpeed,
+      ttsRepeatCount: ttsRepeatCount ?? this.ttsRepeatCount,
+      ttsReadLabel: ttsReadLabel ?? this.ttsReadLabel,
+      ttsVoiceName: ttsVoiceName ?? this.ttsVoiceName,
+      practiceInputMode: practiceInputMode ?? this.practiceInputMode,
     );
   }
 }

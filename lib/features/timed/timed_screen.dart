@@ -28,12 +28,15 @@ class _TimedScreenState extends State<TimedScreen>
     with SingleTickerProviderStateMixin {
   final SpeechService _speech = SpeechService();
   final ScrollController _scrollController = ScrollController();
+  final TextEditingController _typingCtrl = TextEditingController();
+  final FocusNode _typingFocus = FocusNode();
   late final Ticker _ticker;
   late final List<VerseEntry> _verses;
   late final TimedKaraokeSchedule _schedule;
   late final List<Set<int>> _blankSets;
   late final List<GlobalKey> _rowKeys;
 
+  late PracticeInputMode _inputMode;
   double _accumulatedMs = 0;
   double _elapsedMs = 0;
   int _activeVi = 0;
@@ -46,10 +49,13 @@ class _TimedScreenState extends State<TimedScreen>
   double? _downloadProgress;
   bool _micActive = false;
 
+  bool get _isKeyboard => _inputMode == PracticeInputMode.keyboard;
+
   @override
   void initState() {
     super.initState();
     final s = widget.controller.settings;
+    _inputMode = s.practiceInputMode;
     _verses = widget.overrideVerses ?? widget.controller.selectedVerses;
     _schedule = KaraokeEngine.buildSchedule(
       _verses,
@@ -67,7 +73,68 @@ class _TimedScreenState extends State<TimedScreen>
 
     _ticker = createTicker(_onTick);
     if (_verses.isNotEmpty) {
-      _startMicAndTicker();
+      if (_isKeyboard) {
+        _ticker.start();
+      } else {
+        _startMicAndTicker();
+      }
+    }
+  }
+
+  Future<void> _toggleInputMode() async {
+    if (_finished || _transcribing || _verses.isEmpty) return;
+    final next = _isKeyboard
+        ? PracticeInputMode.voice
+        : PracticeInputMode.keyboard;
+    widget.controller.updateSettings(
+      widget.controller.settings.copyWith(practiceInputMode: next),
+    );
+    if (next == PracticeInputMode.keyboard) {
+      await _speech.cancel();
+      if (!mounted || _finished) return;
+      setState(() {
+        _inputMode = next;
+        _micActive = false;
+        _micStatus = '';
+        _downloadProgress = null;
+      });
+      _typingFocus.requestFocus();
+    } else {
+      _typingFocus.unfocus();
+      setState(() {
+        _inputMode = next;
+        _micStatus = '';
+      });
+      if (!_paused) {
+        try {
+          final ok = await _speech.startListening(
+            continuous: true,
+            onStatus: (p, msg) {
+              if (!mounted || _finished) return;
+              setState(() {
+                _downloadProgress = p;
+                _micStatus = msg;
+              });
+            },
+            onResult: (text, _) {
+              if (!mounted || _finished) return;
+              setState(() => _spokenTranscript = text);
+            },
+          );
+          if (!mounted || _finished) return;
+          setState(() {
+            _micActive = ok;
+            _downloadProgress = null;
+          });
+        } catch (e) {
+          if (!mounted || _finished) return;
+          setState(() {
+            _micActive = false;
+            _downloadProgress = null;
+            _micStatus = '마이크 준비 오류: $e';
+          });
+        }
+      }
     }
   }
 
@@ -191,7 +258,9 @@ class _TimedScreenState extends State<TimedScreen>
         _paused = false;
         _lastRenderKey = -1;
       });
-      await _speech.resume();
+      if (!_isKeyboard) {
+        await _speech.resume();
+      }
       if (mounted && !_finished && !_paused) {
         _ticker.start();
       }
@@ -199,7 +268,9 @@ class _TimedScreenState extends State<TimedScreen>
       _accumulatedMs = _elapsedMs;
       _ticker.stop();
       setState(() => _paused = true);
-      await _speech.pause();
+      if (!_isKeyboard) {
+        await _speech.pause();
+      }
     }
   }
 
@@ -208,28 +279,41 @@ class _TimedScreenState extends State<TimedScreen>
     _finished = true;
     _paused = false;
     _ticker.stop();
-    if (mounted && _speech.isBatchWhisper && _micActive) {
-      setState(() {
-        _transcribing = true;
-        _micStatus = '로컬 Whisper(오프라인)로 전체 암송을 채점하는 중…';
-      });
-    }
-    final batchText = await _speech.stopAndTranscribe(
-      onStatus: (p, msg) {
-        if (!mounted) return;
+
+    final typedText = _typingCtrl.text.trim();
+    String finalTranscript;
+    bool strictMode;
+    if (_isKeyboard) {
+      finalTranscript = typedText;
+      strictMode = true;
+    } else {
+      if (mounted && _speech.isBatchWhisper && _micActive) {
         setState(() {
-          _downloadProgress = p;
-          _micStatus = msg;
+          _transcribing = true;
+          _micStatus = '로컬 Whisper(오프라인)로 전체 암송을 채점하는 중…';
         });
-      },
-    );
-    final finalTranscript =
-        batchText.isNotEmpty ? batchText : _spokenTranscript;
+      }
+      final batchText = await _speech.stopAndTranscribe(
+        onStatus: (p, msg) {
+          if (!mounted) return;
+          setState(() {
+            _downloadProgress = p;
+            _micStatus = msg;
+          });
+        },
+      );
+      finalTranscript = batchText.isNotEmpty
+          ? batchText
+          : (_spokenTranscript.isNotEmpty ? _spokenTranscript : typedText);
+      strictMode = false;
+    }
+
     if (!mounted) return;
     final report = KaraokeEngine.gradePassage(
       _verses,
       finalTranscript,
       elapsedSeconds: (_elapsedMs / 1000).round(),
+      strict: strictMode,
     );
     await widget.controller.recordPassageResults(report.results);
     if (!mounted) return;
@@ -249,6 +333,8 @@ class _TimedScreenState extends State<TimedScreen>
   void dispose() {
     _ticker.dispose();
     _scrollController.dispose();
+    _typingCtrl.dispose();
+    _typingFocus.dispose();
     _speech.cancel();
     _speech.dispose();
     super.dispose();
@@ -624,106 +710,213 @@ class _TimedScreenState extends State<TimedScreen>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Row(
-                          children: [
-                            if (_transcribing)
-                              SizedBox(
-                                width: 15,
-                                height: 15,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: p.accent,
-                                ),
-                              )
-                            else
-                              Icon(
-                                _paused
-                                    ? Icons.pause_circle_outline_rounded
-                                    : (_micActive
-                                        ? Icons.graphic_eq_rounded
-                                        : Icons.mic_off_outlined),
-                                size: 17,
-                                color: _paused
-                                    ? p.inkMuted
-                                    : (_micActive ? p.danger : p.inkFaint),
+                        if (_isKeyboard) ...[
+                          TextField(
+                            controller: _typingCtrl,
+                            focusNode: _typingFocus,
+                            minLines: 1,
+                            maxLines: 3,
+                            enabled: !_paused && !_transcribing,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            keyboardType: TextInputType.multiline,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              height: 1.4,
+                              fontWeight: FontWeight.w600,
+                              color: p.ink,
+                            ),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText: _paused
+                                  ? '일시정지됨 · 계속을 눌러 입력을 이어갑니다.'
+                                  : '흐름에 맞춰 말씀을 키보드로 입력해 보세요…',
+                              hintStyle: TextStyle(
+                                fontSize: 13,
+                                color: p.inkFaint,
                               ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _paused
-                                    ? '일시정지됨 · 계속을 눌러 이어갑니다.'
-                                    : (_spokenTranscript.isNotEmpty
-                                        ? _spokenTranscript
-                                        : (_micStatus.isNotEmpty
-                                            ? _micStatus
-                                            : (_micActive
-                                                ? '흐름에 맞춰 차분히 암송해 주세요…'
-                                                : '마이크 없이 페이스 연습 중'))),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: p.inkMuted,
+                              prefixIcon: Icon(
+                                Icons.keyboard_rounded,
+                                size: 18,
+                                color: _paused ? p.inkFaint : p.accent,
+                              ),
+                              filled: true,
+                              fillColor: p.recessed,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 11,
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(color: p.border),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(
+                                  color: p.accent,
+                                  width: 1.6,
                                 ),
+                              ),
+                              disabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(
+                                  color: p.border.withValues(alpha: 0.6),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          Row(
+                            children: [
+                              if (_transcribing)
+                                SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: p.accent,
+                                  ),
+                                )
+                              else
+                                Icon(
+                                  _paused
+                                      ? Icons.pause_circle_outline_rounded
+                                      : (_micActive
+                                          ? Icons.graphic_eq_rounded
+                                          : Icons.mic_off_outlined),
+                                  size: 17,
+                                  color: _paused
+                                      ? p.inkMuted
+                                      : (_micActive ? p.danger : p.inkFaint),
+                                ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _paused
+                                      ? '일시정지됨 · 계속을 눌러 이어갑니다.'
+                                      : (_spokenTranscript.isNotEmpty
+                                          ? _spokenTranscript
+                                          : (_micStatus.isNotEmpty
+                                              ? _micStatus
+                                              : (_micActive
+                                                  ? '흐름에 맞춰 차분히 암송해 주세요…'
+                                                  : '마이크 없이 페이스 연습 중'))),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.inkMuted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_downloadProgress != null) ...[
+                            const SizedBox(height: 8),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: _downloadProgress!.clamp(0.0, 1.0),
+                                minHeight: 5,
+                                backgroundColor: p.recessed,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(p.accent),
                               ),
                             ),
                           ],
-                        ),
-                        if (_downloadProgress != null) ...[
-                          const SizedBox(height: 8),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: LinearProgressIndicator(
-                              value: _downloadProgress!.clamp(0.0, 1.0),
-                              minHeight: 5,
-                              backgroundColor: p.recessed,
-                              valueColor:
-                                  AlwaysStoppedAnimation<Color>(p.accent),
-                            ),
-                          ),
                         ],
                         const SizedBox(height: 12),
                         Row(
                           children: [
+                            Tooltip(
+                              message: _isKeyboard
+                                  ? '음성 인식으로 전환'
+                                  : '키보드 입력으로 전환',
+                              child: Material(
+                                color: _isKeyboard ? p.accentSoft : p.recessed,
+                                borderRadius: BorderRadius.circular(14),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(14),
+                                  onTap: _transcribing
+                                      ? null
+                                      : _toggleInputMode,
+                                  child: Container(
+                                    width: 46,
+                                    height: 46,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: _isKeyboard
+                                            ? p.accent.withValues(alpha: 0.45)
+                                            : p.border,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      _isKeyboard
+                                          ? Icons.mic_rounded
+                                          : Icons.keyboard_rounded,
+                                      size: 20,
+                                      color:
+                                          _isKeyboard ? p.accent : p.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
                             OutlinedButton(
                               style: OutlinedButton.styleFrom(
                                 minimumSize: const Size(0, 46),
                                 padding:
-                                    const EdgeInsets.symmetric(horizontal: 14),
+                                    const EdgeInsets.symmetric(horizontal: 10),
                               ),
                               onPressed: _transcribing
                                   ? null
                                   : () => Navigator.of(context).pop(),
-                              child: const Text('중단'),
+                              child: const Text(
+                                '중단',
+                                maxLines: 1,
+                                softWrap: false,
+                              ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             OutlinedButton.icon(
                               style: OutlinedButton.styleFrom(
                                 minimumSize: const Size(0, 46),
                                 padding:
-                                    const EdgeInsets.symmetric(horizontal: 14),
+                                    const EdgeInsets.symmetric(horizontal: 10),
                               ),
                               onPressed: _transcribing ? null : _togglePause,
                               icon: Icon(
                                 _paused
                                     ? Icons.play_arrow_rounded
                                     : Icons.pause_rounded,
-                                size: 19,
+                                size: 18,
                               ),
-                              label: Text(_paused ? '계속' : '일시정지'),
+                              label: Text(
+                                _paused ? '계속' : '정지',
+                                maxLines: 1,
+                                softWrap: false,
+                              ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             Expanded(
                               child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 46),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10),
+                                ),
                                 onPressed: _transcribing ? null : _finishNow,
                                 icon: const Icon(
                                   Icons.check_rounded,
-                                  size: 19,
+                                  size: 18,
                                 ),
                                 label: Text(
                                   _transcribing ? '채점 중…' : '끝내고 채점',
                                   maxLines: 1,
+                                  softWrap: false,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
