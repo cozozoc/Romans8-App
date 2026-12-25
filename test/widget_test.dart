@@ -1,8 +1,12 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:romans8_app/core/models/bible_book.dart';
 import 'package:romans8_app/core/services/bible_repository.dart';
+import 'package:romans8_app/core/services/karaoke_engine.dart';
 import 'package:romans8_app/core/state/app_controller.dart';
+import 'package:romans8_app/features/memorize/memorize_screen.dart';
+import 'package:romans8_app/features/timed/timed_result_screen.dart';
 import 'package:romans8_app/main.dart';
 
 class _FakeBibleRepository extends BibleRepository {
@@ -10,9 +14,9 @@ class _FakeBibleRepository extends BibleRepository {
   Future<List<BibleBook>> loadBooks() async {
     return const [
       BibleBook(
-        key: 'romans8',
+        key: 'romans-8',
         name: '로마서 8장',
-        category: 'bible',
+        category: 'training',
         itemUnit: '절',
         startVerse: 1,
         endVerse: 2,
@@ -21,23 +25,97 @@ class _FakeBibleRepository extends BibleRepository {
           2: '이는 그리스도 예수 안에 있는 생명의 성령의 법이 죄와 사망의 법에서 너를 해방하였음이라',
         },
       ),
+      BibleBook(
+        key: 'psalms-1',
+        name: '시편 1편',
+        category: 'bible-memory',
+        itemUnit: '절',
+        startVerse: 1,
+        endVerse: 1,
+        verses: {
+          1: '복 있는 사람은 악인들의 꾀를 따르지 아니하며',
+        },
+      ),
     ];
   }
 }
 
 void main() {
-  testWidgets('Home screen loads books and renders timed cumulative controls',
+  testWidgets(
+      'Home screen loads books, filters categories, adjusts time, and shows bookmarks',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final controller = AppController(repository: _FakeBibleRepository());
     await controller.init();
+    await controller.toggleBookmark('romans-8', 1);
 
     await tester.pumpWidget(Romans8App(controller: controller));
     await tester.pumpAndSettle();
 
     expect(find.text('말씀암송'), findsOneWidget);
     expect(find.text('빈칸 · 음성 암송 시작'), findsOneWidget);
+    expect(find.text('북마크 모음 암송'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilterChip, '성경암송'));
+    await tester.pumpAndSettle();
+    expect(controller.currentBook.key, 'psalms-1');
+
+    await tester.scrollUntilVisible(find.text('전체 누적 보기'), 200);
+    await tester.pumpAndSettle();
     expect(find.text('전체 누적 보기'), findsOneWidget);
     expect(find.text('한 절씩 보기'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('+30초'));
+    await tester.tap(find.text('+30초'));
+    await tester.pumpAndSettle();
+    expect(controller.settings.timedTotalSeconds, 390);
+  });
+
+  testWidgets('MemorizeScreen supports choseong hint and inline level change',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController(repository: _FakeBibleRepository());
+    await controller.init();
+
+    await tester.pumpWidget(
+      MaterialApp(home: MemorizeScreen(controller: controller)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('초성 힌트'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('__'), findsNothing);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Lv.5'));
+    await tester.pumpAndSettle();
+    expect(controller.settings.blankLevel, 5);
+  });
+
+  testWidgets(
+      'TimedResultScreen displays transcript section and retry missed verses button',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController(repository: _FakeBibleRepository());
+    await controller.init();
+    final verses = controller.selectedVerses;
+    final report = KaraokeEngine.gradePassage(
+      verses,
+      verses.first.text,
+      elapsedSeconds: 20,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TimedResultScreen(controller: controller, report: report),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('인식된 전체 음성 보기'), findsOneWidget);
+    expect(find.text('보완 필요 1구절만 집중 암송'), findsOneWidget);
+
+    await tester.tap(find.text('인식된 전체 음성 보기'));
+    await tester.pumpAndSettle();
+    expect(find.text(verses.first.text), findsOneWidget);
   });
 }

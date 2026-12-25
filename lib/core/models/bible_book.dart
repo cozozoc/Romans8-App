@@ -3,15 +3,19 @@ enum TimedDisplayMode { full, blanks }
 enum TimedViewMode { single, cumulative }
 
 class VerseEntry {
+  final String bookKey;
   final int verseNum;
   final String label;
   final String text;
 
   const VerseEntry({
+    this.bookKey = '',
     required this.verseNum,
     required this.label,
     required this.text,
   });
+
+  String get storageKey => bookKey.isEmpty ? '$verseNum' : '$bookKey:$verseNum';
 }
 
 class BibleBook {
@@ -72,14 +76,32 @@ class BibleBook {
     for (int v = lo; v <= hi; v++) {
       final t = verses[v];
       if (t != null && t.isNotEmpty) {
-        list.add(VerseEntry(verseNum: v, label: labelFor(v), text: t));
+        list.add(VerseEntry(
+          bookKey: key,
+          verseNum: v,
+          label: labelFor(v),
+          text: t,
+        ));
       }
     }
     return list;
   }
+
+  VerseEntry? entryFor(int verseNum) {
+    final t = verses[verseNum];
+    if (t == null || t.isEmpty) return null;
+    return VerseEntry(
+      bookKey: key,
+      verseNum: verseNum,
+      label: labelFor(verseNum),
+      text: t,
+    );
+  }
 }
 
 class AppSettings {
+  static const String defaultBookKey = 'romans-8';
+
   final bool darkMode;
   final String bookKey;
   final int startVerse;
@@ -90,10 +112,11 @@ class AppSettings {
   final TimedDisplayMode timedDisplayMode;
   final TimedViewMode timedViewMode;
   final Set<String> bookmarks; // "$bookKey:$verseNum"
+  final Map<String, int> verseBestAccuracy; // "$bookKey:$verseNum" -> 0..100
 
   const AppSettings({
     this.darkMode = false,
-    this.bookKey = 'romans8',
+    this.bookKey = defaultBookKey,
     this.startVerse = 1,
     this.endVerse = 39,
     this.blankLevel = 2,
@@ -102,6 +125,7 @@ class AppSettings {
     this.timedDisplayMode = TimedDisplayMode.full,
     this.timedViewMode = TimedViewMode.cumulative,
     this.bookmarks = const {},
+    this.verseBestAccuracy = const {},
   });
 
   int get timedTotalSeconds {
@@ -120,6 +144,7 @@ class AppSettings {
     TimedDisplayMode? timedDisplayMode,
     TimedViewMode? timedViewMode,
     Set<String>? bookmarks,
+    Map<String, int>? verseBestAccuracy,
   }) {
     return AppSettings(
       darkMode: darkMode ?? this.darkMode,
@@ -132,6 +157,7 @@ class AppSettings {
       timedDisplayMode: timedDisplayMode ?? this.timedDisplayMode,
       timedViewMode: timedViewMode ?? this.timedViewMode,
       bookmarks: bookmarks ?? this.bookmarks,
+      verseBestAccuracy: verseBestAccuracy ?? this.verseBestAccuracy,
     );
   }
 }

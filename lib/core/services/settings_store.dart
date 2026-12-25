@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/bible_book.dart';
 
@@ -12,14 +13,36 @@ class SettingsStore {
   static const _kDisplay = 'timedDisplayMode';
   static const _kView = 'timedViewMode';
   static const _kBookmarks = 'bookmarks';
+  static const _kBestAcc = 'verseBestAccuracy';
 
   Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
     final dispStr = prefs.getString(_kDisplay) ?? 'full';
     final viewStr = prefs.getString(_kView) ?? 'cumulative';
+    final storedBook = prefs.getString(_kBook) ?? AppSettings.defaultBookKey;
+    final normalizedBook =
+        storedBook == 'romans8' ? AppSettings.defaultBookKey : storedBook;
+
+    final bestAcc = <String, int>{};
+    final rawAcc = prefs.getString(_kBestAcc);
+    if (rawAcc != null && rawAcc.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawAcc);
+        if (decoded is Map) {
+          for (final e in decoded.entries) {
+            if (e.key is String && e.value is num) {
+              bestAcc[e.key as String] = (e.value as num).round().clamp(0, 100);
+            }
+          }
+        }
+      } catch (_) {
+        // Ignore corrupted progress JSON and start fresh.
+      }
+    }
+
     return AppSettings(
       darkMode: prefs.getBool(_kDark) ?? false,
-      bookKey: prefs.getString(_kBook) ?? 'romans8',
+      bookKey: normalizedBook,
       startVerse: prefs.getInt(_kStart) ?? 1,
       endVerse: prefs.getInt(_kEnd) ?? 39,
       blankLevel: (prefs.getInt(_kLevel) ?? 2).clamp(1, 5),
@@ -31,6 +54,7 @@ class SettingsStore {
           ? TimedViewMode.single
           : TimedViewMode.cumulative,
       bookmarks: (prefs.getStringList(_kBookmarks) ?? const []).toSet(),
+      verseBestAccuracy: bestAcc,
     );
   }
 
@@ -52,5 +76,6 @@ class SettingsStore {
       s.timedViewMode == TimedViewMode.single ? 'single' : 'cumulative',
     );
     await prefs.setStringList(_kBookmarks, s.bookmarks.toList()..sort());
+    await prefs.setString(_kBestAcc, jsonEncode(s.verseBestAccuracy));
   }
 }
