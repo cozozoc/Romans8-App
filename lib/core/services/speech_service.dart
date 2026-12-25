@@ -84,8 +84,8 @@ class SpeechService {
 
   String _friendlyError(String errorMsg) {
     final lower = errorMsg.toLowerCase();
-    if (lower.contains('permission')) {
-      return '마이크 권한이 필요합니다. 앱 설정에서 마이크 권한을 허용해 주세요.';
+    if (lower.contains('permission') || lower.contains('not-allowed')) {
+      return '마이크 권한이 필요합니다. 브라우저·기기 설정에서 마이크 권한을 허용해 주세요.';
     }
     if (lower.contains('network')) {
       return '네트워크 오류로 음성 인식이 중단되었습니다.';

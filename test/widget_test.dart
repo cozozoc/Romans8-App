@@ -42,8 +42,12 @@ class _FakeBibleRepository extends BibleRepository {
 
 void main() {
   testWidgets(
-      'Home screen loads books, filters categories, adjusts time, and shows bookmarks',
+      'Home desktop studio renders hero, library filters, time controls, and bookmarks',
       (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     SharedPreferences.setMockInitialValues({});
     final controller = AppController(repository: _FakeBibleRepository());
     await controller.init();
@@ -53,14 +57,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('말씀암송'), findsOneWidget);
-    expect(find.text('빈칸 · 음성 암송 시작'), findsOneWidget);
+    expect(find.text('빈칸 · 음성 암송'), findsOneWidget);
+    expect(find.text('말씀 서재'), findsOneWidget);
     expect(find.text('북마크 모음 암송'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(FilterChip, '성경암송'));
-    await tester.pumpAndSettle();
-    expect(controller.currentBook.key, 'psalms-1');
-
-    await tester.scrollUntilVisible(find.text('전체 누적 보기'), 200);
+    await tester.ensureVisible(find.text('전체 누적 보기'));
     await tester.pumpAndSettle();
     expect(find.text('전체 누적 보기'), findsOneWidget);
     expect(find.text('한 절씩 보기'), findsOneWidget);
@@ -69,9 +70,41 @@ void main() {
     await tester.tap(find.text('+30초'));
     await tester.pumpAndSettle();
     expect(controller.settings.timedTotalSeconds, 390);
+
+    await tester.tap(find.text('성경암송').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('시편 1편'));
+    await tester.pumpAndSettle();
+    expect(controller.currentBook.key, 'psalms-1');
   });
 
-  testWidgets('MemorizeScreen supports choseong hint and inline level change',
+  testWidgets('Home mobile layout navigates cleanly between tabs',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController(repository: _FakeBibleRepository());
+    await controller.init();
+
+    await tester.pumpWidget(Romans8App(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NavigationBar), findsOneWidget);
+    await tester.tap(find.text('서재'));
+    await tester.pumpAndSettle();
+    expect(find.text('말씀 서재'), findsOneWidget);
+    await tester.tap(find.text('시편 1편'));
+    await tester.pumpAndSettle();
+    expect(controller.currentBook.key, 'psalms-1');
+
+    await tester.tap(find.text('북마크'));
+    await tester.pumpAndSettle();
+    expect(find.text('아직 저장된 북마크가 없습니다'), findsOneWidget);
+  });
+
+  testWidgets('MemorizeScreen supports choseong hint and inline LevelTrack',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final controller = AppController(repository: _FakeBibleRepository());
@@ -84,15 +117,15 @@ void main() {
 
     await tester.tap(find.text('초성 힌트'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('__'), findsNothing);
+    expect(find.textContaining('· ·'), findsNothing);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Lv.5'));
+    await tester.tap(find.text('Lv.5'));
     await tester.pumpAndSettle();
     expect(controller.settings.blankLevel, 5);
   });
 
   testWidgets(
-      'TimedResultScreen displays transcript section and retry missed verses button',
+      'TimedResultScreen displays gauge report, transcript, and retry missed verses button',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final controller = AppController(repository: _FakeBibleRepository());
@@ -111,6 +144,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('완주 리포트'), findsOneWidget);
     expect(find.text('인식된 전체 음성 보기'), findsOneWidget);
     expect(find.text('보완 필요 1구절만 집중 암송'), findsOneWidget);
 
