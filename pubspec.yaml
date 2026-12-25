@@ -28,3 +28,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/data/bible_memorize.json
+    - assets/data/bible_krv_1961.json

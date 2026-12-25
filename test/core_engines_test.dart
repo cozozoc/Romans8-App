@@ -91,9 +91,13 @@ class _FakeRepo extends BibleRepository {
       ),
     ];
   }
+
+  @override
+  Future<List<KrvBook>> loadKrvBible() async => const [];
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('BlankEngine', () {
     test('splits words and produces deterministic blanks by level', () {
       final words = BlankEngine.splitWords(
@@ -604,4 +608,104 @@ void main() {
       expect(r2.nextWordIdx, 3); // 즐거워하여
     });
   });
+
+  group('KrvBook & 66-book Bible support', () {
+    test('parses chapter keys and formats Korean chapter units', () {
+      expect(KrvBook.parseChapterKey('krv-psalms-23'), ('psalms', 23));
+      expect(KrvBook.parseChapterKey('krv-1corinthians-13'), ('1corinthians', 13));
+      expect(KrvBook.parseChapterKey('romans-8'), isNull);
+
+      const ps = KrvBook(
+        id: 'psalms',
+        name: '시편',
+        abbr: '시',
+        testament: 'ot',
+        chapters: [
+          ['복 있는 사람은'],
+        ],
+      );
+      expect(ps.chapterUnit, '편');
+      expect(ps.chapterTitle(1), '시편 1편');
+      final cb = ps.toChapterBook(1);
+      expect(cb.key, 'krv-psalms-1');
+      expect(cb.category, 'bible-ot');
+      expect(cb.verses[1], '복 있는 사람은');
+    });
+
+    test('steps across chapters and book boundaries and resolves bookmarks',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final ctrl = AppController(repository: _FakeKrvRepo());
+      await ctrl.init();
+
+      await ctrl.selectKrvChapter('genesis', 2);
+      expect(ctrl.currentBook.name, '창세기 2장');
+      expect(ctrl.isCurrentBookKrv, isTrue);
+
+      await ctrl.stepKrvChapter(1);
+      expect(ctrl.currentBook.name, '출애굽기 1장');
+
+      await ctrl.stepKrvChapter(-1);
+      expect(ctrl.currentBook.name, '창세기 2장');
+
+      await ctrl.toggleBookmark('krv-exodus-1', 1);
+      await ctrl.recordVerseAccuracy('krv-genesis-2', 1, 0.9);
+      expect(ctrl.masteredCountForKrvBook('genesis'), 1);
+      expect(ctrl.masteredCountForKrvChapter('genesis', 2), 1);
+      expect(ctrl.bookmarkedEntries.single.label, '출애굽기 1장 1절');
+    });
+
+    test('loads real bundled 1961 KRV 66-book JSON asset completely', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final repo = BibleRepository();
+      final krv = await repo.loadKrvBible();
+      expect(krv.length, 66);
+      final chapters = krv.fold<int>(0, (s, b) => s + b.chapterCount);
+      final verses = krv.fold<int>(0, (s, b) => s + b.totalVerses);
+      expect(chapters, 1189);
+      expect(verses, 31102);
+      expect(krv.first.name, '창세기');
+      expect(krv.first.chapters.first.first, contains('태초에 하나님이'));
+      expect(krv.last.name, '요한계시록');
+      expect(krv.last.chapters.last.last, contains('아멘'));
+    });
+  });
+}
+
+class _FakeKrvRepo extends BibleRepository {
+  @override
+  Future<List<BibleBook>> loadBooks() async => const [
+        BibleBook(
+          key: 'romans-8',
+          name: '로마서 8장',
+          category: 'training',
+          itemUnit: '절',
+          startVerse: 1,
+          endVerse: 1,
+          verses: {1: '그러므로 이제'},
+        ),
+      ];
+
+  @override
+  Future<List<KrvBook>> loadKrvBible() async => const [
+        KrvBook(
+          id: 'genesis',
+          name: '창세기',
+          abbr: '창',
+          testament: 'ot',
+          chapters: [
+            ['태초에 하나님이 천지를 창조하시니라'],
+            ['천지와 만물이 다 이루니라'],
+          ],
+        ),
+        KrvBook(
+          id: 'exodus',
+          name: '출애굽기',
+          abbr: '출',
+          testament: 'ot',
+          chapters: [
+            ['야곱과 함께 각각 권속을 데리고 애굽에 이른 이스라엘 아들들의 이름은 이러하니'],
+          ],
+        ),
+      ];
 }

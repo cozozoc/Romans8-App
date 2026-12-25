@@ -41,6 +41,29 @@ class _FakeBibleRepository extends BibleRepository {
       ),
     ];
   }
+
+  @override
+  Future<List<KrvBook>> loadKrvBible() async => const [
+        KrvBook(
+          id: 'psalms',
+          name: '시편',
+          abbr: '시',
+          testament: 'ot',
+          chapters: [
+            ['복 있는 사람은 악인의 꾀를 좇지 아니하며'],
+            ['어찌하여 열방이 분노하며'],
+          ],
+        ),
+        KrvBook(
+          id: 'romans',
+          name: '로마서',
+          abbr: '롬',
+          testament: 'nt',
+          chapters: [
+            ['예수 그리스도의 종 바울은'],
+          ],
+        ),
+      ];
 }
 
 void main() {
@@ -331,5 +354,35 @@ void main() {
 
     expect(find.text('완주 리포트'), findsOneWidget);
     expect(find.text('보완 필요 1구절만 집중 암송'), findsOneWidget);
+  });
+
+  testWidgets('HomeScreen 66-book picker filters testaments and selects chapter',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController(repository: _FakeBibleRepository());
+    await controller.init();
+
+    await tester.pumpWidget(Romans8App(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('성경 66권').first);
+    await tester.pumpAndSettle();
+    expect(find.text('구약 39권'), findsOneWidget);
+    expect(find.text('신약 27권'), findsOneWidget);
+
+    await tester.tap(find.text('신약 27권'));
+    await tester.pumpAndSettle();
+    expect(find.text('로마서'), findsOneWidget);
+
+    await tester.tap(find.text('로마서'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1').last);
+    await tester.pumpAndSettle();
+    expect(controller.currentBook.key, 'krv-romans-1');
+    expect(find.text('장 변경'), findsOneWidget);
   });
 }

@@ -109,6 +109,79 @@ class BibleBook {
   }
 }
 
+/// Compact representation of a canonical book in the 1961 Korean Revised Version
+/// (`성경전서 개역한글판`, © 대한성서공회 1961; economic rights expired 2011.12.31).
+class KrvBook {
+  static const String keyPrefix = 'krv-';
+
+  final String id; // e.g. 'genesis', 'psalms', 'romans'
+  final String name; // e.g. '창세기', '시편', '로마서'
+  final String abbr; // e.g. '창', '시', '롬'
+  final String testament; // 'ot' | 'nt'
+  final List<List<String>> chapters; // chapters[ch-1][v-1]
+
+  const KrvBook({
+    required this.id,
+    required this.name,
+    required this.abbr,
+    required this.testament,
+    required this.chapters,
+  });
+
+  factory KrvBook.fromCompactList(List<dynamic> row) {
+    final rawChapters = (row[4] as List<dynamic>);
+    final parsed = <List<String>>[
+      for (final ch in rawChapters)
+        [for (final v in (ch as List<dynamic>)) v.toString()],
+    ];
+    return KrvBook(
+      id: row[0] as String,
+      name: row[1] as String,
+      abbr: row[2] as String,
+      testament: row[3] as String,
+      chapters: parsed,
+    );
+  }
+
+  int get chapterCount => chapters.length;
+  int get totalVerses => chapters.fold<int>(0, (sum, c) => sum + c.length);
+  String get chapterUnit => id == 'psalms' ? '편' : '장';
+  bool get isOldTestament => testament == 'ot';
+
+  String chapterKey(int chapterNum) => '$keyPrefix$id-$chapterNum';
+
+  String chapterTitle(int chapterNum) => '$name $chapterNum$chapterUnit';
+
+  static (String bookId, int chapterNum)? parseChapterKey(String key) {
+    if (!key.startsWith(keyPrefix)) return null;
+    final rest = key.substring(keyPrefix.length);
+    final dash = rest.lastIndexOf('-');
+    if (dash <= 0 || dash >= rest.length - 1) return null;
+    final bookId = rest.substring(0, dash);
+    final ch = int.tryParse(rest.substring(dash + 1));
+    if (ch == null || ch <= 0) return null;
+    return (bookId, ch);
+  }
+
+  BibleBook toChapterBook(int chapterNum) {
+    final safeCh = chapterNum.clamp(1, chapters.length);
+    final verseTexts = chapters[safeCh - 1];
+    final verseMap = <int, String>{};
+    for (int i = 0; i < verseTexts.length; i++) {
+      verseMap[i + 1] = verseTexts[i];
+    }
+    return BibleBook(
+      key: chapterKey(safeCh),
+      name: chapterTitle(safeCh),
+      category: isOldTestament ? 'bible-ot' : 'bible-nt',
+      itemUnit: '절',
+      startVerse: 1,
+      endVerse: verseTexts.length,
+      verses: verseMap,
+    );
+  }
+}
+
 class AppSettings {
   static const String defaultBookKey = 'romans-8';
 
