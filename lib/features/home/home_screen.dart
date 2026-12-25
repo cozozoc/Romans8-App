@@ -22,17 +22,21 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   String _selectedCategory = 'all';
+  String _testamentFilter = 'all'; // 'all' | 'ot' | 'nt'
   String _searchQuery = '';
   int _mobileTab = 0;
 
   static const _categories = <(String, String)>[
     ('all', '전체'),
+    ('bible-66', '성경 66권'),
     ('bible-memory', '성경암송'),
     ('training', '훈련교재'),
     ('eunice', '유니게'),
   ];
 
   String _categoryLabel(String cat) {
+    if (cat == 'bible-ot') return '구약 · 개역한글';
+    if (cat == 'bible-nt') return '신약 · 개역한글';
     for (final c in _categories) {
       if (c.$1 == cat) return c.$2;
     }
@@ -432,6 +436,45 @@ class _HomeScreenState extends State<HomeScreen> {
                                 fontFeatures: AppTheme.tabular,
                               ),
                             ),
+                            if (widget.controller.isCurrentBookKrv) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  _heroChapterBtn(
+                                    p,
+                                    label: '이전 장',
+                                    icon: Icons.chevron_left_rounded,
+                                    onTap: () =>
+                                        widget.controller.stepKrvChapter(-1),
+                                  ),
+                                  _heroChapterBtn(
+                                    p,
+                                    label: '장 변경',
+                                    icon: Icons.grid_view_rounded,
+                                    onTap: () {
+                                      final parsed =
+                                          KrvBook.parseChapterKey(book.key);
+                                      if (parsed == null) return;
+                                      final kb = widget.controller
+                                          .findKrvBook(parsed.$1);
+                                      if (kb != null) {
+                                        _showChapterPicker(kb, isWide: true);
+                                      }
+                                    },
+                                  ),
+                                  _heroChapterBtn(
+                                    p,
+                                    label: '다음 장',
+                                    icon: Icons.chevron_right_rounded,
+                                    trailing: true,
+                                    onTap: () =>
+                                        widget.controller.stepKrvChapter(1),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1313,9 +1356,208 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _heroChapterBtn(
+    AppPalette p, {
+    required String label,
+    required IconData icon,
+    required VoidCallback onTap,
+    bool trailing = false,
+  }) {
+    return Material(
+      color: p.heroInk.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!trailing) ...[
+                Icon(icon, size: 14, color: p.heroInk),
+                const SizedBox(width: 3),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: p.heroInk,
+                ),
+              ),
+              if (trailing) ...[
+                const SizedBox(width: 3),
+                Icon(icon, size: 14, color: p.heroInk),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<KrvBook> _filteredKrvBooks(List<KrvBook> all) {
+    final q = _searchQuery.trim().toLowerCase();
+    return all.where((kb) {
+      if (_testamentFilter != 'all' && kb.testament != _testamentFilter) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        return kb.name.toLowerCase().contains(q) ||
+            kb.abbr.toLowerCase().contains(q) ||
+            kb.id.toLowerCase().contains(q);
+      }
+      return true;
+    }).toList();
+  }
+
+  Future<void> _showChapterPicker(KrvBook kb, {required bool isWide}) async {
+    final activeParsed = KrvBook.parseChapterKey(widget.controller.settings.bookKey);
+    final activeCh =
+        activeParsed != null && activeParsed.$1 == kb.id ? activeParsed.$2 : -1;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final p = ctx.palette;
+        return DraggableScrollableSheet(
+          initialChildSize: 0.62,
+          minChildSize: 0.38,
+          maxChildSize: 0.9,
+          expand: false,
+          builder: (_, scrollCtrl) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 0, 22, 12),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: kb.isOldTestament ? p.goldSoft : p.accentSoft,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          kb.abbr,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: kb.isOldTestament ? p.gold : p.accent,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '${kb.name} (${kb.chapterCount}${kb.chapterUnit})',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: p.ink,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '총 ${kb.totalVerses}절',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: p.inkMuted,
+                          fontFeatures: AppTheme.tabular,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: p.border),
+                Expanded(
+                  child: GridView.builder(
+                    controller: scrollCtrl,
+                    padding: const EdgeInsets.all(18),
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 68,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      childAspectRatio: 1.15,
+                    ),
+                    itemCount: kb.chapterCount,
+                    itemBuilder: (_, idx) {
+                      final ch = idx + 1;
+                      final isCur = ch == activeCh;
+                      final chMastered = widget.controller
+                          .masteredCountForKrvChapter(kb.id, ch);
+                      return Material(
+                        color: isCur
+                            ? p.accent
+                            : (chMastered > 0 ? p.successSoft : p.recessed),
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () async {
+                            await widget.controller.selectKrvChapter(kb.id, ch);
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                            if (mounted && !isWide) {
+                              setState(() => _mobileTab = 0);
+                            }
+                          },
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isCur
+                                    ? p.accent
+                                    : (chMastered > 0
+                                        ? p.success.withValues(alpha: 0.35)
+                                        : p.border),
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '$ch',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: isCur
+                                    ? Theme.of(context).colorScheme.onPrimary
+                                    : (chMastered > 0 ? p.success : p.ink),
+                                fontFeatures: AppTheme.tabular,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _buildLibraryPanel(AppPalette p, {required bool isWide}) {
     final controller = widget.controller;
+    final hasKrv = controller.krvBooks.isNotEmpty;
+    final showKrv = hasKrv && _selectedCategory == 'bible-66';
     final filtered = _filteredBooks(controller.books);
+    final filteredKrv = showKrv ? _filteredKrvBooks(controller.krvBooks) : const <KrvBook>[];
+    final countLabel = showKrv ? '${filteredKrv.length}권' : '${filtered.length}권';
+    final visibleCategories = hasKrv
+        ? _categories
+        : _categories.where((c) => c.$1 != 'bible-66').toList();
+    final activeKrvBookId =
+        KrvBook.parseChapterKey(controller.settings.bookKey)?.$1;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1340,7 +1582,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
-                '${filtered.length}권',
+                countLabel,
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w800,
@@ -1358,7 +1600,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   onChanged: (v) => setState(() => _searchQuery = v),
                   style: const TextStyle(fontSize: 13),
                   decoration: InputDecoration(
-                    hintText: '본문 검색…',
+                    hintText: showKrv ? '책 이름·약어 (예: 시, 롬)…' : '본문 검색…',
                     hintStyle: TextStyle(fontSize: 13, color: p.inkFaint),
                     prefixIcon:
                         Icon(Icons.search_rounded, size: 17, color: p.inkMuted),
@@ -1378,7 +1620,7 @@ class _HomeScreenState extends State<HomeScreen> {
               onChanged: (v) => setState(() => _searchQuery = v),
               style: const TextStyle(fontSize: 13.5),
               decoration: InputDecoration(
-                hintText: '본문 이름으로 검색…',
+                hintText: showKrv ? '성경 책 이름 또는 약어 검색 (예: 시, 롬)…' : '본문 이름으로 검색…',
                 hintStyle: TextStyle(fontSize: 13.5, color: p.inkFaint),
                 prefixIcon:
                     Icon(Icons.search_rounded, size: 18, color: p.inkMuted),
@@ -1395,7 +1637,7 @@ class _HomeScreenState extends State<HomeScreen> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (final cat in _categories) ...[
+              for (final cat in visibleCategories) ...[
                 GestureDetector(
                   onTap: () {
                     setState(() => _selectedCategory = cat.$1);
@@ -1432,49 +1674,264 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
 
-        // Book cards grid/list
-        Expanded(
-          child: filtered.isEmpty
-              ? Center(
-                  child: Text(
-                    '검색 결과가 없습니다.',
-                    style: TextStyle(color: p.inkMuted, fontSize: 14),
+        if (showKrv) ...[
+          PillSegment<String>(
+            height: 36,
+            value: _testamentFilter,
+            onChanged: (val) => setState(() => _testamentFilter = val),
+            options: const [
+              PillSegmentOption(value: 'all', label: '전체 66권'),
+              PillSegmentOption(value: 'ot', label: '구약 39권'),
+              PillSegmentOption(value: 'nt', label: '신약 27권'),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: filteredKrv.isEmpty
+                ? Center(
+                    child: Text(
+                      '검색 결과가 없습니다.',
+                      style: TextStyle(color: p.inkMuted, fontSize: 14),
+                    ),
+                  )
+                : Column(
+                    children: [
+                      Expanded(
+                        child: GridView.builder(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: isWide ? 3 : 2,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                            mainAxisExtent: 74,
+                          ),
+                          itemCount: filteredKrv.length,
+                          itemBuilder: (context, i) {
+                            final kb = filteredKrv[i];
+                            final selected = kb.id == activeKrvBookId;
+                            final mastered =
+                                controller.masteredCountForKrvBook(kb.id);
+                            final accentColor =
+                                kb.isOldTestament ? p.gold : p.accent;
+                            final softColor =
+                                kb.isOldTestament ? p.goldSoft : p.accentSoft;
+                            return Material(
+                              color: selected ? p.surfaceRaised : p.surface,
+                              borderRadius: BorderRadius.circular(15),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(15),
+                                onTap: () =>
+                                    _showChapterPicker(kb, isWide: isWide),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(15),
+                                    border: Border.all(
+                                      color: selected ? p.accent : p.border,
+                                      width: selected ? 1.6 : 1,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          color: softColor,
+                                          borderRadius:
+                                              BorderRadius.circular(11),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          kb.abbr,
+                                          style: TextStyle(
+                                            fontSize: kb.abbr.length > 1
+                                                ? 11.5
+                                                : 14,
+                                            fontWeight: FontWeight.w800,
+                                            color: accentColor,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 9),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              kb.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: p.ink,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              mastered > 0
+                                                  ? '${kb.chapterCount}${kb.chapterUnit} · 달성 $mastered절'
+                                                  : '${kb.chapterCount}${kb.chapterUnit} · ${kb.totalVerses}절',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: mastered > 0
+                                                    ? p.success
+                                                    : p.inkMuted,
+                                                fontFeatures: AppTheme.tabular,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10, top: 4),
+                        child: Text(
+                          controller.krvAttribution,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: p.inkFaint,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                )
-              : GridView.builder(
-                  padding: const EdgeInsets.only(bottom: 24),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: isWide ? 2 : 1,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    mainAxisExtent: isWide ? 116 : 96,
+          ),
+        ] else ...[
+          if (hasKrv && _selectedCategory == 'all' && _searchQuery.trim().isEmpty)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: Material(
+                color: p.goldSoft,
+                borderRadius: BorderRadius.circular(16),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => setState(() => _selectedCategory = 'bible-66'),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 15,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: p.gold.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.menu_book_rounded, size: 20, color: p.gold),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '성경 66권 전체 보기 (개역한글 1961)',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: p.ink,
+                                ),
+                              ),
+                              Text(
+                                '구약 39권 · 신약 27권 · 1,189장 · 31,102절',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.inkMuted,
+                                  fontFeatures: AppTheme.tabular,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(Icons.arrow_forward_ios_rounded,
+                            size: 14, color: p.gold),
+                      ],
+                    ),
                   ),
-                  itemCount: filtered.length,
-                  itemBuilder: (context, i) {
-                    final b = filtered[i];
-                    final selected = b.key == controller.currentBook.key;
-                    final mastered = _bookMasteredCount(b);
-                    final ratio =
-                        b.verses.isEmpty ? 0.0 : mastered / b.verses.length;
-                    return _BookCard(
-                      palette: p,
-                      book: b,
-                      categoryLabel: _categoryLabel(b.category),
-                      selected: selected,
-                      masteredCount: mastered,
-                      ratio: ratio,
-                      onTap: () {
-                        controller.selectBook(b.key);
-                        if (!isWide) {
-                          setState(() => _mobileTab = 0);
-                        }
-                      },
-                    );
-                  },
                 ),
-        ),
+              ),
+            ),
+
+          // Book cards grid/list
+          Expanded(
+            child: filtered.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '검색 결과가 없습니다.',
+                          style: TextStyle(color: p.inkMuted, fontSize: 14),
+                        ),
+                        if (hasKrv && _searchQuery.trim().isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          TextButton.icon(
+                            onPressed: () =>
+                                setState(() => _selectedCategory = 'bible-66'),
+                            icon: const Icon(Icons.menu_book_rounded, size: 17),
+                            label: const Text('성경 66권에서 찾기'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                : GridView.builder(
+                    padding: const EdgeInsets.only(bottom: 24),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: isWide ? 2 : 1,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      mainAxisExtent: isWide ? 116 : 96,
+                    ),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, i) {
+                      final b = filtered[i];
+                      final selected = b.key == controller.currentBook.key;
+                      final mastered = _bookMasteredCount(b);
+                      final ratio =
+                          b.verses.isEmpty ? 0.0 : mastered / b.verses.length;
+                      return _BookCard(
+                        palette: p,
+                        book: b,
+                        categoryLabel: _categoryLabel(b.category),
+                        selected: selected,
+                        masteredCount: mastered,
+                        ratio: ratio,
+                        onTap: () {
+                          controller.selectBook(b.key);
+                          if (!isWide) {
+                            setState(() => _mobileTab = 0);
+                          }
+                        },
+                      );
+                    },
+                  ),
+          ),
+        ],
       ],
     );
   }
