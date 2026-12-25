@@ -159,18 +159,20 @@ class _HomeScreenState extends State<HomeScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Row(
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
                                       children: [
                                         Icon(Icons.auto_stories_rounded,
                                             size: 20, color: cs.primary),
-                                        const SizedBox(width: 8),
                                         Text('암송 본문 및 범위',
                                             style: theme.textTheme.titleMedium
                                                 ?.copyWith(
                                                     fontWeight:
                                                         FontWeight.w800)),
-                                        const Spacer(),
-                                        if (masteredCount > 0) ...[
+                                        if (masteredCount > 0)
                                           Container(
                                             padding: const EdgeInsets.symmetric(
                                                 horizontal: 8, vertical: 4),
@@ -189,16 +191,21 @@ class _HomeScreenState extends State<HomeScreen> {
                                               ),
                                             ),
                                           ),
-                                          const SizedBox(width: 6),
-                                        ],
-                                        Chip(
-                                          label: Text(
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: cs.surfaceContainerHighest,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
                                             '${verses.length}${book.itemUnit}',
                                             style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 12),
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 12,
+                                            ),
                                           ),
-                                          visualDensity: VisualDensity.compact,
                                         ),
                                       ],
                                     ),
@@ -574,14 +581,25 @@ class _HomeScreenState extends State<HomeScreen> {
                                                 fontWeight: FontWeight.w700)),
                                     const SizedBox(height: 6),
                                     SegmentedButton<TimedDisplayMode>(
+                                      expandedInsets: EdgeInsets.zero,
                                       segments: const [
                                         ButtonSegment(
                                           value: TimedDisplayMode.full,
-                                          label: Text('가사 전체 보기'),
+                                          label: Text(
+                                            '가사 전체 보기',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
                                         ),
                                         ButtonSegment(
                                           value: TimedDisplayMode.blanks,
-                                          label: Text('빈칸 난이도 적용'),
+                                          label: Text(
+                                            '빈칸 난이도 적용',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
                                         ),
                                       ],
                                       selected: {s.timedDisplayMode},
@@ -596,14 +614,25 @@ class _HomeScreenState extends State<HomeScreen> {
                                                 fontWeight: FontWeight.w700)),
                                     const SizedBox(height: 6),
                                     SegmentedButton<TimedViewMode>(
+                                      expandedInsets: EdgeInsets.zero,
                                       segments: const [
                                         ButtonSegment(
                                           value: TimedViewMode.single,
-                                          label: Text('한 절씩 보기'),
+                                          label: Text(
+                                            '한 절씩 보기',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
                                         ),
                                         ButtonSegment(
                                           value: TimedViewMode.cumulative,
-                                          label: Text('전체 누적 보기'),
+                                          label: Text(
+                                            '전체 누적 보기',
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
                                         ),
                                       ],
                                       selected: {s.timedViewMode},

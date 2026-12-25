@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -24,7 +23,8 @@ class SpeechService {
   void Function(String text, bool isFinal)? _activeOnResult;
   void Function(double? progress, String status)? _activeOnStatus;
 
-  bool get _useWindowsWhisper => !kIsWeb && Platform.isWindows;
+  bool get _useWindowsWhisper =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 
   /// True on Windows (records locally and transcribes via on-device whisper.cpp on stop).
   bool get isBatchWhisper => _useWindowsWhisper;
