@@ -34,6 +34,105 @@ class RealtimeSttModelSpec {
   });
 }
 
+class RealtimeSttDiagnostics {
+  final WindowsSttEngine engine;
+  final bool vadLoaded;
+  final String vadError;
+  final int chunks;
+  final int totalSamples;
+  final int elapsedMs;
+  final double peak;
+  final double avgRms;
+  final int clippedSamples;
+  final int segmentsCommitted;
+  final int lastSegmentSamples;
+  final int maxSegmentSamples;
+  final int sampleRate;
+  final int minChunkBytes;
+  final int maxChunkBytes;
+
+  const RealtimeSttDiagnostics({
+    required this.engine,
+    this.vadLoaded = false,
+    this.vadError = '',
+    this.chunks = 0,
+    this.totalSamples = 0,
+    this.elapsedMs = 0,
+    this.peak = 0.0,
+    this.avgRms = 0.0,
+    this.clippedSamples = 0,
+    this.segmentsCommitted = 0,
+    this.lastSegmentSamples = 0,
+    this.maxSegmentSamples = 0,
+    this.sampleRate = WindowsRealtimeSttService.sampleRate,
+    this.minChunkBytes = 0,
+    this.maxChunkBytes = 0,
+  });
+
+  double get elapsedSec => elapsedMs / 1000.0;
+  double get capturedSec => sampleRate <= 0 ? 0.0 : totalSamples / sampleRate;
+  double get rateRatio => elapsedSec < 0.5 ? 0.0 : capturedSec / elapsedSec;
+  double get lastSegmentSec =>
+      sampleRate <= 0 ? 0.0 : lastSegmentSamples / sampleRate;
+  double get maxSegmentSec =>
+      sampleRate <= 0 ? 0.0 : maxSegmentSamples / sampleRate;
+
+  String toCompactLine() {
+    final vadLabel = engine == WindowsSttEngine.zipformerStreaming
+        ? '내장 엔드포인트'
+        : (vadLoaded ? 'Silero VAD' : '에너지 VAD 대체');
+    final ratio = rateRatio > 0 ? '${rateRatio.toStringAsFixed(2)}x' : '-';
+    return '$vadLabel · 수음 ${capturedSec.toStringAsFixed(1)}s/${elapsedSec.toStringAsFixed(1)}s ($ratio) · '
+        'Peak ${peak.toStringAsFixed(2)} · RMS ${avgRms.toStringAsFixed(3)} · 구간 $segmentsCommitted';
+  }
+
+  String formatReport({
+    String? verseLabel,
+    String? originalText,
+    String? recognizedText,
+    double? accuracy,
+    String? engineLabel,
+  }) {
+    final lines = <String>[];
+    if (verseLabel != null && verseLabel.isNotEmpty) {
+      lines.add('[구절] $verseLabel');
+    }
+    if (originalText != null && originalText.isNotEmpty) {
+      lines.add('[원문] $originalText');
+    }
+    if (recognizedText != null && recognizedText.isNotEmpty) {
+      lines.add('[인식] $recognizedText');
+    }
+    if (accuracy != null) {
+      lines.add('[점수] ${(accuracy * 100).round()}%');
+    }
+    lines.add('[엔진] ${engineLabel ?? WindowsRealtimeSttService.specFor(engine).label}');
+    final vadText = engine == WindowsSttEngine.zipformerStreaming
+        ? '해당 없음 (Zipformer 내장 엔드포인트)'
+        : (vadLoaded
+            ? 'Silero VAD 로드됨'
+            : (vadError.isNotEmpty ? '에너지 VAD 대체 ($vadError)' : '에너지 VAD 대체'));
+    lines.add('[VAD] $vadText');
+    final ratioText = rateRatio > 0
+        ? '${rateRatio.toStringAsFixed(2)}x'
+        : '측정 중';
+    lines.add(
+      '[오디오] 녹음시간 ${elapsedSec.toStringAsFixed(2)}s / '
+      '16kHz환산 ${capturedSec.toStringAsFixed(2)}s (비율 $ratioText) / '
+      '청크 $chunks개 ($minChunkBytes~${maxChunkBytes}B)',
+    );
+    lines.add(
+      '[음량] Peak ${peak.toStringAsFixed(3)} / '
+      'RMS ${avgRms.toStringAsFixed(4)} / 클리핑 $clippedSamples샘플',
+    );
+    lines.add(
+      '[분할] 확정구간 $segmentsCommitted회 / '
+      '최근 ${lastSegmentSec.toStringAsFixed(2)}s / 최장 ${maxSegmentSec.toStringAsFixed(2)}s',
+    );
+    return lines.join('\n');
+  }
+}
+
 class WindowsRealtimeSttService {
   static const int sampleRate = 16000;
   static const String _vadFileName = 'silero_vad.int8.onnx';
@@ -121,8 +220,83 @@ class WindowsRealtimeSttService {
   void Function(double? progress, String status)? _activeOnStatus;
   String _lastTranscript = '';
 
+  // Read-only session diagnostics (does not modify audio or decoding).
+  WindowsSttEngine _diagEngine = WindowsSttEngine.senseVoiceRealtime;
+  bool _diagVadLoaded = false;
+  String _diagVadError = '';
+  int _diagChunks = 0;
+  int _diagTotalSamples = 0;
+  double _diagPeak = 0.0;
+  double _diagSumSq = 0.0;
+  int _diagClipped = 0;
+  int _diagSegments = 0;
+  int _diagLastSegSamples = 0;
+  int _diagMaxSegSamples = 0;
+  int _diagMinChunkBytes = 0;
+  int _diagMaxChunkBytes = 0;
+  final Stopwatch _diagWatch = Stopwatch();
+
   bool get isListening => _listening;
   bool get isPaused => _paused;
+
+  RealtimeSttDiagnostics? get lastDiagnostics {
+    if (_diagChunks == 0 && _diagWatch.elapsedMilliseconds == 0 && _diagSegments == 0) {
+      return null;
+    }
+    final avgRms = _diagTotalSamples > 0
+        ? sqrt(_diagSumSq / _diagTotalSamples)
+        : 0.0;
+    return RealtimeSttDiagnostics(
+      engine: _diagEngine,
+      vadLoaded: _diagVadLoaded,
+      vadError: _diagVadError,
+      chunks: _diagChunks,
+      totalSamples: _diagTotalSamples,
+      elapsedMs: _diagWatch.elapsedMilliseconds,
+      peak: _diagPeak,
+      avgRms: avgRms,
+      clippedSamples: _diagClipped,
+      segmentsCommitted: _diagSegments,
+      lastSegmentSamples: _diagLastSegSamples,
+      maxSegmentSamples: _diagMaxSegSamples,
+      minChunkBytes: _diagMinChunkBytes,
+      maxChunkBytes: _diagMaxChunkBytes,
+    );
+  }
+
+  void _resetSessionDiagnostics(WindowsSttEngine engine) {
+    _diagEngine = engine;
+    _diagChunks = 0;
+    _diagTotalSamples = 0;
+    _diagPeak = 0.0;
+    _diagSumSq = 0.0;
+    _diagClipped = 0;
+    _diagSegments = 0;
+    _diagLastSegSamples = 0;
+    _diagMaxSegSamples = 0;
+    _diagMinChunkBytes = 0;
+    _diagMaxChunkBytes = 0;
+    _diagWatch.reset();
+  }
+
+  void _recordChunkDiagnostics(Uint8List rawChunk, Float32List samples) {
+    _diagChunks++;
+    final lenBytes = rawChunk.length;
+    if (_diagMinChunkBytes == 0 || lenBytes < _diagMinChunkBytes) {
+      _diagMinChunkBytes = lenBytes;
+    }
+    if (lenBytes > _diagMaxChunkBytes) {
+      _diagMaxChunkBytes = lenBytes;
+    }
+    _diagTotalSamples += samples.length;
+    for (int i = 0; i < samples.length; i++) {
+      final s = samples[i];
+      final a = s.abs();
+      if (a > _diagPeak) _diagPeak = a;
+      if (a >= 0.995) _diagClipped++;
+      _diagSumSq += s * s;
+    }
+  }
 
   /// Converts little-endian 16-bit PCM bytes into normalized [-1.0, 1.0] float32 samples.
   static Float32List pcm16ToFloat32(Uint8List bytes) {
@@ -414,7 +588,16 @@ class WindowsRealtimeSttService {
         case 'ready':
           _workerSendPort = readyPort;
           _loadedEngine = engine;
+          _diagVadLoaded = msg['vadLoaded'] as bool? ?? false;
+          _diagVadError = msg['vadError'] as String? ?? '';
           if (!initCompleter.isCompleted) initCompleter.complete(true);
+          break;
+        case 'diag':
+          _diagSegments = msg['segments'] as int? ?? _diagSegments;
+          _diagLastSegSamples =
+              msg['lastSegSamples'] as int? ?? _diagLastSegSamples;
+          _diagMaxSegSamples =
+              msg['maxSegSamples'] as int? ?? _diagMaxSegSamples;
           break;
         case 'error':
           final err = msg['message'] as String? ?? '음성 인식 엔진 초기화 실패';
@@ -509,6 +692,7 @@ class WindowsRealtimeSttService {
       return false;
     }
 
+    _resetSessionDiagnostics(engine);
     _workerSendPort?.send(const <String, dynamic>{'cmd': 'start'});
 
     try {
@@ -524,6 +708,7 @@ class WindowsRealtimeSttService {
         return false;
       }
       _listening = true;
+      _diagWatch.start();
       await _audioSub?.cancel();
       _audioSub = stream.listen(
         (chunk) {
@@ -531,6 +716,7 @@ class WindowsRealtimeSttService {
           final aligned = _alignPcm16Bytes(chunk);
           if (aligned.isEmpty) return;
           final samples = pcm16ToFloat32(aligned);
+          _recordChunkDiagnostics(chunk, samples);
           _workerSendPort?.send(<String, dynamic>{
             'cmd': 'audio',
             'pcm': TransferableTypedData.fromList([samples]),
@@ -569,6 +755,7 @@ class WindowsRealtimeSttService {
   Future<void> pause() async {
     if (!_listening || _paused) return;
     _paused = true;
+    _diagWatch.stop();
     _workerSendPort?.send(const <String, dynamic>{'cmd': 'pause'});
     try {
       await _recorder.pause();
@@ -578,6 +765,7 @@ class WindowsRealtimeSttService {
   Future<void> resume() async {
     if (!_listening || !_paused) return;
     _paused = false;
+    _diagWatch.start();
     _workerSendPort?.send(const <String, dynamic>{'cmd': 'resume'});
     try {
       await _recorder.resume();
@@ -590,6 +778,7 @@ class WindowsRealtimeSttService {
     if (!_listening) return _lastTranscript;
     _listening = false;
     _paused = false;
+    _diagWatch.stop();
     _pcmCarryByte = null;
     _sessionId++;
 
@@ -622,6 +811,7 @@ class WindowsRealtimeSttService {
     _cancelRequested = true;
     _listening = false;
     _paused = false;
+    _diagWatch.stop();
     _pcmCarryByte = null;
     _sessionId++;
 
@@ -765,8 +955,23 @@ class _SherpaWorker {
   int _silenceSamples = 0;
   bool _hasSpeechInBuffer = false;
   DateTime _lastDecodeAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _committedSegmentsCount = 0;
+  int _lastSegSamples = 0;
+  int _maxSegSamples = 0;
 
   _SherpaWorker(this._mainPort);
+
+  void _recordSegmentDiag(int sampleCount) {
+    _committedSegmentsCount++;
+    _lastSegSamples = sampleCount;
+    if (sampleCount > _maxSegSamples) _maxSegSamples = sampleCount;
+    _mainPort.send(<String, dynamic>{
+      'type': 'diag',
+      'segments': _committedSegmentsCount,
+      'lastSegSamples': _lastSegSamples,
+      'maxSegSamples': _maxSegSamples,
+    });
+  }
 
   void init({
     required String engineName,
@@ -785,6 +990,7 @@ class _SherpaWorker {
       dispose();
       _engineName = engineName;
       final sep = Platform.pathSeparator;
+      String vadError = '';
 
       if (engineName == WindowsSttEngine.senseVoiceRealtime.name) {
         final cfg = sherpa_onnx.OfflineRecognizerConfig(
@@ -820,9 +1026,12 @@ class _SherpaWorker {
               config: vadCfg,
               bufferSizeInSeconds: 30,
             );
-          } catch (_) {
+          } catch (e) {
             _vad = null;
+            vadError = '$e';
           }
+        } else {
+          vadError = 'VAD 파일 없음';
         }
       } else if (engineName == WindowsSttEngine.zipformerStreaming.name) {
         final cfg = sherpa_onnx.OnlineRecognizerConfig(
@@ -846,7 +1055,11 @@ class _SherpaWorker {
       } else {
         throw Exception('지원하지 않는 실시간 엔진입니다: $engineName');
       }
-      _mainPort.send(const <String, dynamic>{'type': 'ready'});
+      _mainPort.send(<String, dynamic>{
+        'type': 'ready',
+        'vadLoaded': _vad != null,
+        'vadError': vadError,
+      });
     } catch (e) {
       dispose();
       _mainPort.send(<String, dynamic>{
@@ -871,6 +1084,10 @@ class _SherpaWorker {
     _silenceSamples = 0;
     _hasSpeechInBuffer = false;
     _lastDecodeAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _committedSegmentsCount = 0;
+    _lastSegSamples = 0;
+    _maxSegSamples = 0;
+    _onlineSamplesSinceEndpoint = 0;
     _vad?.reset();
     final online = _onlineRec;
     final stream = _onlineStream;
@@ -888,10 +1105,13 @@ class _SherpaWorker {
     }
   }
 
+  int _onlineSamplesSinceEndpoint = 0;
+
   void _pushOnline(Float32List samples) {
     final rec = _onlineRec;
     final stream = _onlineStream;
     if (rec == null || stream == null) return;
+    _onlineSamplesSinceEndpoint += samples.length;
     stream.acceptWaveform(samples: samples, sampleRate: _sampleRate);
     while (rec.isReady(stream)) {
       rec.decode(stream);
@@ -901,7 +1121,11 @@ class _SherpaWorker {
     );
     _activeText = text;
     if (rec.isEndpoint(stream)) {
-      if (text.isNotEmpty) _committed.add(text);
+      if (text.isNotEmpty) {
+        _committed.add(text);
+        _recordSegmentDiag(_onlineSamplesSinceEndpoint);
+      }
+      _onlineSamplesSinceEndpoint = 0;
       _activeText = '';
       rec.reset(stream);
     }
@@ -933,6 +1157,7 @@ class _SherpaWorker {
         if (seg.samples.length >= 2400) {
           final text = _decodeOffline(seg.samples);
           if (text.isNotEmpty) _committed.add(text);
+          _recordSegmentDiag(seg.samples.length);
         }
       }
       if (poppedAny) {
@@ -948,8 +1173,10 @@ class _SherpaWorker {
         _activeBuffer.addAll(samples);
         _samplesSinceDecode += samples.length;
         if (_activeBuffer.length > _maxSegmentSamples) {
+          final len = _activeBuffer.length;
           final text = _decodeOffline(Float32List.fromList(_activeBuffer));
           if (text.isNotEmpty) _committed.add(text);
+          _recordSegmentDiag(len);
           _activeBuffer.clear();
           _activeText = '';
           _samplesSinceDecode = 0;
@@ -980,8 +1207,10 @@ class _SherpaWorker {
       _silenceSamples += samples.length;
       _samplesSinceDecode += samples.length;
       if (_silenceSamples >= _fallbackSilenceCommitSamples) {
+        final len = _activeBuffer.length;
         final text = _decodeOffline(Float32List.fromList(_activeBuffer));
         if (text.isNotEmpty) _committed.add(text);
+        _recordSegmentDiag(len);
         _activeBuffer.clear();
         _activeText = '';
         _samplesSinceDecode = 0;
@@ -993,8 +1222,10 @@ class _SherpaWorker {
     }
 
     if (_hasSpeechInBuffer && _activeBuffer.length >= _maxSegmentSamples) {
+      final len = _activeBuffer.length;
       final text = _decodeOffline(Float32List.fromList(_activeBuffer));
       if (text.isNotEmpty) _committed.add(text);
+      _recordSegmentDiag(len);
       _activeBuffer.clear();
       _activeText = '';
       _samplesSinceDecode = 0;
@@ -1059,7 +1290,11 @@ class _SherpaWorker {
         final tail = WindowsRealtimeSttService.cleanRealtimeText(
           rec.getResult(stream).text,
         );
-        if (tail.isNotEmpty) _committed.add(tail);
+        if (tail.isNotEmpty) {
+          _committed.add(tail);
+          _recordSegmentDiag(_onlineSamplesSinceEndpoint);
+        }
+        _onlineSamplesSinceEndpoint = 0;
         _activeText = '';
         rec.reset(stream);
       }
@@ -1075,6 +1310,7 @@ class _SherpaWorker {
           if (seg.samples.length >= 1600) {
             final text = _decodeOffline(seg.samples);
             if (text.isNotEmpty) _committed.add(text);
+            _recordSegmentDiag(seg.samples.length);
           }
         }
         vad.reset();
@@ -1084,6 +1320,7 @@ class _SherpaWorker {
         if (WindowsRealtimeSttService.computeRms(buf) >= 0.006) {
           final tail = _decodeOffline(buf);
           if (tail.isNotEmpty) _committed.add(tail);
+          _recordSegmentDiag(buf.length);
         }
       }
       _activeBuffer.clear();

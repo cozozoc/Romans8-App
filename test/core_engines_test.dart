@@ -669,6 +669,49 @@ void main() {
       expect(krv.last.name, '요한계시록');
       expect(krv.last.chapters.last.last, contains('아멘'));
     });
+
+    test('RealtimeSttDiagnostics computes capture rate ratio and formats report',
+        () {
+      const diag = RealtimeSttDiagnostics(
+        engine: WindowsSttEngine.senseVoiceRealtime,
+        vadLoaded: false,
+        vadError: 'onnx init failed',
+        chunks: 40,
+        totalSamples: 16000 * 15, // 15s at 16kHz mono
+        elapsedMs: 5000, // 5s wall-clock -> 3.00x (e.g., 48kHz mismatch)
+        peak: 0.42,
+        avgRms: 0.0812,
+        clippedSamples: 3,
+        segmentsCommitted: 2,
+        lastSegmentSamples: 32000,
+        maxSegmentSamples: 64000,
+        minChunkBytes: 3200,
+        maxChunkBytes: 6400,
+      );
+
+      expect(diag.elapsedSec, closeTo(5.0, 0.001));
+      expect(diag.capturedSec, closeTo(15.0, 0.001));
+      expect(diag.rateRatio, closeTo(3.0, 0.001));
+      expect(diag.lastSegmentSec, closeTo(2.0, 0.001));
+      expect(diag.maxSegmentSec, closeTo(4.0, 0.001));
+      expect(diag.toCompactLine(), contains('3.00x'));
+      expect(diag.toCompactLine(), contains('에너지 VAD 대체'));
+
+      final report = diag.formatReport(
+        verseLabel: '시편 1편 1절',
+        originalText: '복 있는 사람은',
+        recognizedText: '보기는 사람은',
+        accuracy: 0.72,
+      );
+      expect(report, contains('[구절] 시편 1편 1절'));
+      expect(report, contains('[원문] 복 있는 사람은'));
+      expect(report, contains('[인식] 보기는 사람은'));
+      expect(report, contains('[점수] 72%'));
+      expect(report, contains('onnx init failed'));
+      expect(report, contains('비율 3.00x'));
+      expect(report, contains('클리핑 3샘플'));
+      expect(report, contains('확정구간 2회'));
+    });
   });
 }
 

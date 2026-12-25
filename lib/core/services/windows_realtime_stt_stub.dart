@@ -25,6 +25,106 @@ class RealtimeSttModelSpec {
   });
 }
 
+class RealtimeSttDiagnostics {
+  final WindowsSttEngine engine;
+  final bool vadLoaded;
+  final String vadError;
+  final int chunks;
+  final int totalSamples;
+  final int elapsedMs;
+  final double peak;
+  final double avgRms;
+  final int clippedSamples;
+  final int segmentsCommitted;
+  final int lastSegmentSamples;
+  final int maxSegmentSamples;
+  final int sampleRate;
+  final int minChunkBytes;
+  final int maxChunkBytes;
+
+  const RealtimeSttDiagnostics({
+    required this.engine,
+    this.vadLoaded = false,
+    this.vadError = '',
+    this.chunks = 0,
+    this.totalSamples = 0,
+    this.elapsedMs = 0,
+    this.peak = 0.0,
+    this.avgRms = 0.0,
+    this.clippedSamples = 0,
+    this.segmentsCommitted = 0,
+    this.lastSegmentSamples = 0,
+    this.maxSegmentSamples = 0,
+    this.sampleRate = 16000,
+    this.minChunkBytes = 0,
+    this.maxChunkBytes = 0,
+  });
+
+  double get elapsedSec => elapsedMs / 1000.0;
+  double get capturedSec => sampleRate <= 0 ? 0.0 : totalSamples / sampleRate;
+  double get rateRatio =>
+      elapsedSec < 0.5 ? 0.0 : capturedSec / elapsedSec;
+  double get lastSegmentSec =>
+      sampleRate <= 0 ? 0.0 : lastSegmentSamples / sampleRate;
+  double get maxSegmentSec =>
+      sampleRate <= 0 ? 0.0 : maxSegmentSamples / sampleRate;
+
+  String toCompactLine() {
+    final vadLabel = engine == WindowsSttEngine.zipformerStreaming
+        ? '내장 엔드포인트'
+        : (vadLoaded ? 'Silero VAD' : '에너지 VAD 대체');
+    final ratio = rateRatio > 0 ? '${rateRatio.toStringAsFixed(2)}x' : '-';
+    return '$vadLabel · 수음 ${capturedSec.toStringAsFixed(1)}s/${elapsedSec.toStringAsFixed(1)}s ($ratio) · '
+        'Peak ${peak.toStringAsFixed(2)} · RMS ${avgRms.toStringAsFixed(3)} · 구간 $segmentsCommitted';
+  }
+
+  String formatReport({
+    String? verseLabel,
+    String? originalText,
+    String? recognizedText,
+    double? accuracy,
+    String? engineLabel,
+  }) {
+    final lines = <String>[];
+    if (verseLabel != null && verseLabel.isNotEmpty) {
+      lines.add('[구절] $verseLabel');
+    }
+    if (originalText != null && originalText.isNotEmpty) {
+      lines.add('[원문] $originalText');
+    }
+    if (recognizedText != null && recognizedText.isNotEmpty) {
+      lines.add('[인식] $recognizedText');
+    }
+    if (accuracy != null) {
+      lines.add('[점수] ${(accuracy * 100).round()}%');
+    }
+    lines.add('[엔진] ${engineLabel ?? engine.name}');
+    final vadText = engine == WindowsSttEngine.zipformerStreaming
+        ? '해당 없음 (Zipformer 내장 엔드포인트)'
+        : (vadLoaded
+            ? 'Silero VAD 로드됨'
+            : (vadError.isNotEmpty ? '에너지 VAD 대체 ($vadError)' : '에너지 VAD 대체'));
+    lines.add('[VAD] $vadText');
+    final ratioText = rateRatio > 0
+        ? '${rateRatio.toStringAsFixed(2)}x'
+        : '측정 중';
+    lines.add(
+      '[오디오] 녹음시간 ${elapsedSec.toStringAsFixed(2)}s / '
+      '16kHz환산 ${capturedSec.toStringAsFixed(2)}s (비율 $ratioText) / '
+      '청크 $chunks개 ($minChunkBytes~${maxChunkBytes}B)',
+    );
+    lines.add(
+      '[음량] Peak ${peak.toStringAsFixed(3)} / '
+      'RMS ${avgRms.toStringAsFixed(4)} / 클리핑 $clippedSamples샘플',
+    );
+    lines.add(
+      '[분할] 확정구간 $segmentsCommitted회 / '
+      '최근 ${lastSegmentSec.toStringAsFixed(2)}s / 최장 ${maxSegmentSec.toStringAsFixed(2)}s',
+    );
+    return lines.join('\n');
+  }
+}
+
 class WindowsRealtimeSttService {
   static final RegExp _senseVoiceTagRe = RegExp(r'<\|[^|]*\|>');
 
@@ -43,6 +143,7 @@ class WindowsRealtimeSttService {
 
   bool get isListening => false;
   bool get isPaused => false;
+  RealtimeSttDiagnostics? get lastDiagnostics => null;
 
   static Float32List pcm16ToFloat32(Uint8List bytes) {
     final sampleCount = bytes.length ~/ 2;

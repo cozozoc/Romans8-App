@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/bible_book.dart';
 import '../../core/services/karaoke_engine.dart';
@@ -245,7 +246,7 @@ class _TimedResultScreenState extends State<TimedResultScreen> {
                                     ),
                                   ),
                                 ),
-                                child: Text(
+                                child: SelectableText(
                                   hasTranscript
                                       ? r.spokenTranscript
                                       : '마이크 권한이 없거나 무음으로 기록되어 페이스 연습 모드로 완료되었습니다.',
@@ -256,6 +257,30 @@ class _TimedResultScreenState extends State<TimedResultScreen> {
                                   ),
                                 ),
                               ),
+                              if (hasTranscript) ...[
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton.icon(
+                                    onPressed: () async {
+                                      await Clipboard.setData(
+                                        ClipboardData(text: r.spokenTranscript),
+                                      );
+                                      if (!context.mounted) return;
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text('인식된 전체 음성을 복사했습니다.'),
+                                          duration: Duration(seconds: 2),
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.copy_rounded,
+                                        size: 16),
+                                    label: const Text('인식 내용 복사'),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),

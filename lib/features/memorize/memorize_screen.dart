@@ -636,8 +636,48 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
     );
   }
 
+  Future<void> _copyToClipboard(String text, String message) async {
+    if (text.trim().isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  String _buildDiagnosticReport(VerseEntry cur, double? accuracy) {
+    final diag = _speech.lastRealtimeDiagnostics;
+    final engineLabel = WindowsRealtimeSttService.specFor(
+      widget.controller.settings.windowsSttEngine,
+    ).label;
+    if (diag != null) {
+      return diag.formatReport(
+        verseLabel: cur.label,
+        originalText: cur.text,
+        recognizedText: _spoken,
+        accuracy: accuracy,
+        engineLabel: engineLabel,
+      );
+    }
+    return [
+      '[구절] ${cur.label}',
+      '[원문] ${cur.text}',
+      '[인식] $_spoken',
+      if (accuracy != null) '[점수] ${(accuracy * 100).round()}%',
+      if (_speech.isWindowsDesktop) '[엔진] $engineLabel',
+    ].join('\n');
+  }
+
   Future<void> _showTranscriptDialog(VerseEntry cur) async {
     if (_spoken.isEmpty) return;
+    final diag = _speech.lastRealtimeDiagnostics;
+    final fullReport = _buildDiagnosticReport(
+      cur,
+      _lastResult?.accuracy ?? _blankAccuracy,
+    );
     await showDialog<void>(
       context: context,
       builder: (ctx) {
@@ -726,10 +766,43 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                     ],
                   ),
                 ],
+                if (diag != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: p.recessed,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: SelectableText(
+                      fullReport,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.5,
+                        color: p.inkMuted,
+                        fontFeatures: AppTheme.tabular,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
           actions: [
+            TextButton.icon(
+              onPressed: () =>
+                  _copyToClipboard(_spoken, '인식된 문장을 복사했습니다.'),
+              icon: const Icon(Icons.copy_rounded, size: 17),
+              label: const Text('인식문 복사'),
+            ),
+            TextButton.icon(
+              onPressed: () =>
+                  _copyToClipboard(fullReport, '원문·인식·진단 결과를 복사했습니다.'),
+              icon: const Icon(Icons.assignment_outlined, size: 17),
+              label: const Text('전체·진단 복사'),
+            ),
             if (_speech.isWindowsDesktop)
               TextButton(
                 onPressed: () {
@@ -1774,8 +1847,29 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                           ),
                                         ),
                                       ),
+                                      if (_spoken.isNotEmpty) ...[
+                                        const SizedBox(width: 4),
+                                        IconButton(
+                                          tooltip: '인식 내용 복사',
+                                          visualDensity: VisualDensity.compact,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 32,
+                                            minHeight: 32,
+                                          ),
+                                          padding: EdgeInsets.zero,
+                                          onPressed: () => _copyToClipboard(
+                                            _spoken,
+                                            '인식된 내용을 복사했습니다.',
+                                          ),
+                                          icon: Icon(
+                                            Icons.copy_rounded,
+                                            size: 16,
+                                            color: p.inkMuted,
+                                          ),
+                                        ),
+                                      ],
                                       if (lastAcc != null) ...[
-                                        const SizedBox(width: 8),
+                                        const SizedBox(width: 6),
                                         Container(
                                           padding: const EdgeInsets.symmetric(
                                               horizontal: 9, vertical: 4),
@@ -1801,18 +1895,58 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                                       ],
                                     ],
                                   ),
-                                  if (!isKeyboard && _speech.isWindowsDesktop) ...[
+                                  if ((!isKeyboard && _speech.isWindowsDesktop) ||
+                                      _spoken.isNotEmpty) ...[
                                     const SizedBox(height: 5),
-                                    Text(
-                                      WindowsRealtimeSttService.specFor(
-                                        widget.controller.settings
-                                            .windowsSttEngine,
-                                      ).shortLabel,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: p.inkFaint,
-                                      ),
+                                    Row(
+                                      children: [
+                                        if (!isKeyboard &&
+                                            _speech.isWindowsDesktop)
+                                          Expanded(
+                                            child: Text(
+                                              _speech.lastRealtimeDiagnostics !=
+                                                      null
+                                                  ? '${WindowsRealtimeSttService.specFor(widget.controller.settings.windowsSttEngine).shortLabel} · ${_speech.lastRealtimeDiagnostics!.toCompactLine()}'
+                                                  : WindowsRealtimeSttService
+                                                          .specFor(
+                                                        widget
+                                                            .controller
+                                                            .settings
+                                                            .windowsSttEngine,
+                                                      )
+                                                      .shortLabel,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: p.inkFaint,
+                                                fontFeatures: AppTheme.tabular,
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          const Spacer(),
+                                        if (_spoken.isNotEmpty)
+                                          InkWell(
+                                            onTap: () =>
+                                                _showTranscriptDialog(cur),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            child: Padding(
+                                              padding: const EdgeInsets.only(
+                                                  left: 8),
+                                              child: Text(
+                                                '전체·진단 보기',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: p.accent,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ],
                                   if (_downloadProgress != null) ...[
