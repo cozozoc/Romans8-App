@@ -121,7 +121,6 @@ class _TimedScreenState extends State<TimedScreen>
       }
       if (ms < wt.endMs) break;
     }
-    // Pack active verse, syllable cursor, and remaining seconds to avoid 60-120fps rebuilds.
     return (vi * 1000000) + (sylCursor * 1000) + (remainSec % 1000);
   }
 
@@ -168,19 +167,18 @@ class _TimedScreenState extends State<TimedScreen>
     if (ctx != null) {
       Scrollable.ensureVisible(
         ctx,
-        alignment: 0.42,
-        duration: const Duration(milliseconds: 350),
+        alignment: 0.38,
+        duration: const Duration(milliseconds: 380),
         curve: Curves.easeOutCubic,
       );
       return;
     }
-    // Fallback when ListView.builder has not mounted an off-screen row.
     if (_scrollController.hasClients && _schedule.verses.length > 1) {
       final maxExtent = _scrollController.position.maxScrollExtent;
       final ratio = index / (_schedule.verses.length - 1);
       _scrollController.animateTo(
         (maxExtent * ratio).clamp(0.0, maxExtent),
-        duration: const Duration(milliseconds: 350),
+        duration: const Duration(milliseconds: 380),
         curve: Curves.easeOutCubic,
       );
     }
@@ -268,7 +266,7 @@ class _TimedScreenState extends State<TimedScreen>
       if (wt.isSep) {
         buf.write('\n');
       } else if (blankSet.contains(wt.wordIdx)) {
-        buf.write('${'_' * wt.text.length.clamp(2, 5)} ');
+        buf.write('${'·' * wt.text.length.clamp(2, 5)} ');
       } else {
         buf.write('${wt.text} ');
       }
@@ -279,7 +277,7 @@ class _TimedScreenState extends State<TimedScreen>
   InlineSpan _buildActiveWordSpan(
     WordTiming wt,
     bool isBlank,
-    ColorScheme cs,
+    AppPalette p,
   ) {
     if (wt.isSep) {
       return const TextSpan(text: '\n');
@@ -288,13 +286,12 @@ class _TimedScreenState extends State<TimedScreen>
       final sung = _elapsedMs >= wt.endMs;
       final current = !sung && _elapsedMs >= wt.startMs;
       return TextSpan(
-        text: '${'_' * wt.text.length.clamp(2, 5)} ',
+        text: '${'·' * wt.text.length.clamp(2, 5)} ',
         style: TextStyle(
           fontWeight: FontWeight.w800,
-          color: sung || current ? cs.primary : cs.outline,
-          backgroundColor: current
-              ? cs.primaryContainer
-              : (sung ? cs.primaryContainer.withValues(alpha: 0.45) : null),
+          letterSpacing: 1.2,
+          color: current ? p.gold : (sung ? p.accent : p.inkFaint),
+          backgroundColor: current ? p.goldSoft : null,
         ),
       );
     }
@@ -307,13 +304,15 @@ class _TimedScreenState extends State<TimedScreen>
             style: TextStyle(
               fontWeight:
                   _elapsedMs >= syl.startMs ? FontWeight.w800 : FontWeight.w500,
-              color: _elapsedMs >= syl.startMs
-                  ? cs.primary
-                  : cs.onSurfaceVariant,
+              color: (_elapsedMs >= syl.startMs &&
+                      _elapsedMs < syl.endMs &&
+                      syl.endMs > syl.startMs)
+                  ? p.gold
+                  : (_elapsedMs >= syl.startMs ? p.accent : p.inkFaint),
               backgroundColor: (_elapsedMs >= syl.startMs &&
                       _elapsedMs < syl.endMs &&
                       syl.endMs > syl.startMs)
-                  ? cs.primaryContainer
+                  ? p.goldSoft
                   : null,
             ),
           ),
@@ -324,8 +323,7 @@ class _TimedScreenState extends State<TimedScreen>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final p = context.palette;
     final s = widget.controller.settings;
     final book = widget.controller.currentBook;
 
@@ -345,6 +343,14 @@ class _TimedScreenState extends State<TimedScreen>
     final isCrit = remainSec <= 10;
     final headerName = widget.titleOverride ?? book.name;
 
+    final timerBg = isCrit
+        ? p.dangerSoft
+        : (isWarn ? p.warningSoft : p.surface);
+    final timerFg = isCrit ? p.danger : (isWarn ? p.warning : p.ink);
+    final timerBorder = isCrit
+        ? p.danger.withValues(alpha: 0.4)
+        : (isWarn ? p.warning.withValues(alpha: 0.4) : p.border);
+
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop && !_finished) {
@@ -355,271 +361,377 @@ class _TimedScreenState extends State<TimedScreen>
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(
-            '$headerName · ${isCum ? "전체 누적" : "한 절씩"} (${_activeVi + 1}/${_verses.length})',
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                headerName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink,
+                ),
+              ),
+              Text(
+                '${isCum ? "전체 누적" : "한 절씩"} · ${_activeVi + 1}/${_verses.length}',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: p.inkMuted,
+                  fontFeatures: AppTheme.tabular,
+                ),
+              ),
+            ],
           ),
           actions: [
             Container(
-              margin: const EdgeInsets.only(right: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              margin: const EdgeInsets.only(right: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
               decoration: BoxDecoration(
-                color: isCrit
-                    ? cs.errorContainer
-                    : (isWarn
-                        ? AppTheme.warningBackground(theme.brightness)
-                        : cs.primaryContainer),
+                color: timerBg,
                 borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: timerBorder),
               ),
-              child: Text(
-                _paused ? '일시정지 ${_fmt(remainSec)}' : '남은 ${_fmt(remainSec)}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: isCrit
-                      ? cs.onErrorContainer
-                      : (isWarn
-                          ? AppTheme.warningForeground(theme.brightness)
-                          : cs.onPrimaryContainer),
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: _paused
+                          ? p.inkFaint
+                          : (_micActive ? p.danger : p.gold),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _fmt(remainSec),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: timerFg,
+                      letterSpacing: 0.4,
+                      fontFeatures: AppTheme.tabular,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
-        ),
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 860),
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(3),
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: pct,
+                  minHeight: 3,
+                  backgroundColor: p.recessed,
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    isCrit ? p.danger : p.gold,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        body: SafeArea(
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 860),
               child: Column(
                 children: [
-                  LinearProgressIndicator(
-                    value: pct,
-                    minHeight: 8,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  const SizedBox(height: 12),
                   Expanded(
-                    child: Card(
-                      child: isCum
-                          ? ListView.builder(
-                              controller: _scrollController,
-                              padding: const EdgeInsets.all(16),
-                              itemCount: _schedule.verses.length,
-                              itemBuilder: (context, vi) {
-                                final vs = _schedule.verses[vi];
-                                final isActive = vi == _activeVi;
-                                final isDone = vi < _activeVi;
-                                final blankSet = _blankSets[vi];
-                                return Container(
-                                  key: _rowKeys[vi],
-                                  margin: const EdgeInsets.only(bottom: 10),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 10),
-                                  decoration: BoxDecoration(
+                    child: isCum
+                        ? ListView.builder(
+                            controller: _scrollController,
+                            padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
+                            itemCount: _schedule.verses.length,
+                            itemBuilder: (context, vi) {
+                              final vs = _schedule.verses[vi];
+                              final isActive = vi == _activeVi;
+                              final isDone = vi < _activeVi;
+                              final blankSet = _blankSets[vi];
+                              return AnimatedContainer(
+                                key: _rowKeys[vi],
+                                duration: const Duration(milliseconds: 280),
+                                curve: Curves.easeOutCubic,
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isActive ? 18 : 14,
+                                  vertical: isActive ? 18 : 11,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isActive
+                                      ? p.surface
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
                                     color: isActive
-                                        ? cs.surfaceContainerHighest
-                                            .withValues(alpha: 0.65)
+                                        ? p.gold.withValues(alpha: 0.45)
                                         : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border(
-                                      left: BorderSide(
-                                        width: 3.5,
-                                        color: isActive
-                                            ? cs.primary
-                                            : Colors.transparent,
-                                      ),
-                                    ),
+                                    width: isActive ? 1.4 : 1,
                                   ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.baseline,
-                                    textBaseline: TextBaseline.alphabetic,
-                                    children: [
-                                      SizedBox(
-                                        width: widget.overrideVerses != null
-                                            ? 112
-                                            : 46,
-                                        child: Text(
-                                          widget.overrideVerses != null
-                                              ? vs.label
-                                              : '${vs.verseNum}${book.itemUnit}',
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w800,
-                                            color: isActive || isDone
-                                                ? cs.primary
-                                                : cs.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: isActive
-                                            ? Text.rich(
-                                                TextSpan(
-                                                  style: const TextStyle(
-                                                    fontSize: 19,
-                                                    height: 1.7,
-                                                  ),
-                                                  children: [
-                                                    for (final wt in vs.words)
-                                                      _buildActiveWordSpan(
-                                                        wt,
-                                                        blankSet.contains(
-                                                            wt.wordIdx),
-                                                        cs,
-                                                      ),
-                                                  ],
-                                                ),
-                                              )
-                                            : Text(
-                                                _plainBlankText(vs, blankSet),
-                                                style: TextStyle(
-                                                  fontSize: 19,
-                                                  height: 1.7,
-                                                  fontWeight: isDone
-                                                      ? FontWeight.w700
-                                                      : FontWeight.w500,
-                                                  color: isDone
-                                                      ? cs.primary
-                                                      : cs.onSurfaceVariant,
-                                                ),
-                                              ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
-                            )
-                          : Center(
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.all(24),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  boxShadow: isActive ? p.cardShadow : null,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
                                   children: [
-                                    Chip(
-                                      label: Text(
-                                        _schedule.verses[_activeVi].label,
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.w800),
+                                    SizedBox(
+                                      width: widget.overrideVerses != null
+                                          ? 110
+                                          : 46,
+                                      child: Text(
+                                        widget.overrideVerses != null
+                                            ? vs.label
+                                            : '${vs.verseNum}${book.itemUnit}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: isActive ? 13 : 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: isActive
+                                              ? p.gold
+                                              : (isDone
+                                                  ? p.accent
+                                                      .withValues(alpha: 0.65)
+                                                  : p.inkFaint),
+                                          fontFeatures: AppTheme.tabular,
+                                        ),
                                       ),
                                     ),
-                                    const SizedBox(height: 18),
-                                    Text.rich(
-                                      TextSpan(
-                                        style: const TextStyle(
-                                          fontSize: 24,
-                                          height: 1.75,
-                                        ),
-                                        children: [
-                                          for (final wt in _schedule
-                                              .verses[_activeVi].words)
-                                            _buildActiveWordSpan(
-                                              wt,
-                                              _blankSets[_activeVi]
-                                                  .contains(wt.wordIdx),
-                                              cs,
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: isActive
+                                          ? Text.rich(
+                                              TextSpan(
+                                                style: const TextStyle(
+                                                  fontSize: 21,
+                                                  height: 1.8,
+                                                ),
+                                                children: [
+                                                  for (final wt in vs.words)
+                                                    _buildActiveWordSpan(
+                                                      wt,
+                                                      blankSet
+                                                          .contains(wt.wordIdx),
+                                                      p,
+                                                    ),
+                                                ],
+                                              ),
+                                            )
+                                          : Text(
+                                              _plainBlankText(vs, blankSet),
+                                              style: TextStyle(
+                                                fontSize: isDone ? 18 : 17.5,
+                                                height: 1.65,
+                                                fontWeight: isDone
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w500,
+                                                color: isDone
+                                                    ? p.accent
+                                                        .withValues(alpha: 0.72)
+                                                    : p.inkFaint
+                                                        .withValues(alpha: 0.7),
+                                              ),
                                             ),
-                                        ],
-                                      ),
-                                      textAlign: TextAlign.center,
                                     ),
                                   ],
                                 ),
+                              );
+                            },
+                          )
+                        : Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: Center(
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 28, vertical: 40),
+                                decoration: BoxDecoration(
+                                  color: p.surface,
+                                  borderRadius: BorderRadius.circular(28),
+                                  border: Border.all(color: p.border),
+                                  boxShadow: p.cardShadow,
+                                ),
+                                child: SingleChildScrollView(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 14, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: p.goldSoft,
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                        ),
+                                        child: Text(
+                                          _schedule.verses[_activeVi].label,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: p.gold,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 26),
+                                      Text.rich(
+                                        TextSpan(
+                                          style: const TextStyle(
+                                            fontSize: 25,
+                                            height: 1.9,
+                                          ),
+                                          children: [
+                                            for (final wt in _schedule
+                                                .verses[_activeVi].words)
+                                              _buildActiveWordSpan(
+                                                wt,
+                                                _blankSets[_activeVi]
+                                                    .contains(wt.wordIdx),
+                                                p,
+                                              ),
+                                          ],
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
-                    ),
+                          ),
                   ),
-                  const SizedBox(height: 12),
+
+                  // Floating Bottom Focus Dock
                   Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 10),
+                    margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color:
-                          cs.surfaceContainerHighest.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(12),
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: p.border),
+                      boxShadow: p.dockShadow,
                     ),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Row(
                           children: [
                             if (_transcribing)
-                              const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
+                              SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: p.accent,
+                                ),
                               )
                             else
                               Icon(
                                 _paused
                                     ? Icons.pause_circle_outline_rounded
-                                    : Icons.mic_rounded,
-                                size: 18,
+                                    : (_micActive
+                                        ? Icons.graphic_eq_rounded
+                                        : Icons.mic_off_outlined),
+                                size: 17,
                                 color: _paused
-                                    ? cs.onSurfaceVariant
-                                    : (_micActive ? cs.error : cs.outline),
+                                    ? p.inkMuted
+                                    : (_micActive ? p.danger : p.inkFaint),
                               ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 _paused
-                                    ? '일시정지됨 · 계속 버튼을 누르면 이어서 진행합니다.'
+                                    ? '일시정지됨 · 계속을 눌러 이어갑니다.'
                                     : (_spokenTranscript.isNotEmpty
                                         ? _spokenTranscript
                                         : (_micStatus.isNotEmpty
                                             ? _micStatus
                                             : (_micActive
-                                                ? '노래방 색 변화에 맞춰 끝까지 암송해 주세요…'
-                                                : '마이크 없이 페이스 연습 중입니다.'))),
+                                                ? '흐름에 맞춰 차분히 암송해 주세요…'
+                                                : '마이크 없이 페이스 연습 중'))),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.inkMuted,
+                                ),
                               ),
                             ),
                           ],
                         ),
                         if (_downloadProgress != null) ...[
-                          const SizedBox(height: 6),
-                          LinearProgressIndicator(
-                            value: _downloadProgress!.clamp(0.0, 1.0),
+                          const SizedBox(height: 8),
+                          ClipRRect(
                             borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(
+                              value: _downloadProgress!.clamp(0.0, 1.0),
+                              minHeight: 5,
+                              backgroundColor: p.recessed,
+                              valueColor:
+                                  AlwaysStoppedAnimation<Color>(p.accent),
+                            ),
                           ),
                         ],
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 46),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 14),
+                              ),
+                              onPressed: _transcribing
+                                  ? null
+                                  : () => Navigator.of(context).pop(),
+                              child: const Text('중단'),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 46),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 14),
+                              ),
+                              onPressed: _transcribing ? null : _togglePause,
+                              icon: Icon(
+                                _paused
+                                    ? Icons.play_arrow_rounded
+                                    : Icons.pause_rounded,
+                                size: 19,
+                              ),
+                              label: Text(_paused ? '계속' : '일시정지'),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: _transcribing ? null : _finishNow,
+                                icon: const Icon(
+                                  Icons.check_rounded,
+                                  size: 19,
+                                ),
+                                label: Text(
+                                  _transcribing ? '채점 중…' : '끝내고 채점',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      OutlinedButton(
-                        onPressed: _transcribing
-                            ? null
-                            : () => Navigator.of(context).pop(),
-                        child: const Text('중단'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: _transcribing ? null : _togglePause,
-                        icon: Icon(_paused
-                            ? Icons.play_arrow_rounded
-                            : Icons.pause_rounded),
-                        label: Text(_paused ? '계속' : '일시정지'),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: _transcribing ? null : _finishNow,
-                          icon: const Icon(Icons.check_circle_outline_rounded),
-                          label: Text(
-                            _transcribing
-                                ? '채점 중…'
-                                : '끝내고 채점',
-                          ),
-                        ),
-                      ),
-                    ],
                   ),
                 ],
               ),
