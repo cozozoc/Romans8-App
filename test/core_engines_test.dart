@@ -5,6 +5,7 @@ import 'package:romans8_app/core/models/bible_book.dart';
 import 'package:romans8_app/core/services/bible_repository.dart';
 import 'package:romans8_app/core/services/blank_engine.dart';
 import 'package:romans8_app/core/services/karaoke_engine.dart';
+import 'package:romans8_app/core/services/korean_stt_aligner.dart';
 import 'package:romans8_app/core/services/settings_store.dart';
 import 'package:romans8_app/core/services/tts_service.dart';
 import 'package:romans8_app/core/services/windows_realtime_stt.dart';
@@ -823,6 +824,96 @@ void main() {
         elapsedSeconds: 22,
       );
       expect(svReport.overallAccuracy, greaterThanOrEqualTo(0.94));
+    });
+
+    test('KoreanSttAligner handles hallucinations, numbers, double-codas, wrong/missing diff, and N-best',
+        () {
+      // Preserves legitimate 3-fold biblical repeat; collapses 4+ loop and U+FFFD.
+      expect(
+        KoreanSttAligner.cleanWhisperHallucinations('거룩하다 거룩하다 거룩하다'),
+        '거룩하다 거룩하다 거룩하다',
+      );
+      expect(
+        KoreanSttAligner.cleanWhisperHallucinations(
+          '예수님\uFFFD 예수님 예수님 예수님 예수님 아멘',
+        ),
+        '예수님 아멘',
+      );
+
+      // Arabic numerals emitted by SenseVoice ITN match Korean Bible text.
+      expect(
+        KoreanSttAligner.expandDigitsInWord('12제자', '열두제자를부르시니'),
+        '열두제자',
+      );
+      expect(
+        KoreanSttAligner.expandDigitsInWord('40주', '사십주사십야를금식'),
+        '사십주',
+      );
+      expect(
+        KoreanSttAligner.expandDigitsInWord(
+          KoreanSttAligner.cleanWord('5,000명'),
+          '오천명쯤되더라',
+        ),
+        '오천명',
+      );
+      expect(
+        KoreanSttAligner.expandDigitsInWord('6월', '유월에'),
+        '유월',
+      );
+      expect(
+        KoreanSttAligner.expandDigitsInWord('666', '그수는육백륙십륙이니라'),
+        '육백륙십륙',
+      );
+
+      // Single-verse ITN number sentence scores 100% via DP aligner.
+      const numVerse = [
+        VerseEntry(
+          bookKey: 'matthew-4',
+          verseNum: 2,
+          label: '마태복음 4장 2절',
+          text: '사십 일을 밤낮으로 금식하신 후에 주리신지라',
+        ),
+      ];
+      final numReport = KaraokeEngine.gradePassage(
+        numVerse,
+        '40 일을 밤낮으로 금식하신 후에 주리신지라',
+        elapsedSeconds: 5,
+      );
+      expect(numReport.overallAccuracy, 1.0);
+
+      // Double-coda & hieut phonological rules.
+      final doubleCoda = KoreanSttAligner.alignSpeechToVerse(
+        '밟고 읽고 좋다',
+        '밥꼬 일꼬 조타',
+      );
+      expect(doubleCoda.okCount, 3);
+      expect(doubleCoda.wrongCount, 0);
+      expect(doubleCoda.missingCount, 0);
+
+      // Real PR #13 SenseVoice Isaiah 62:1 transcript hits 100%.
+      final isaiahPr13 = KoreanSttAligner.alignSpeechToVerse(
+        '나는 시온의 공의가 빛 같이, 예루살렘의 구원이 횃불 같이 나타나도록 시온을 위하여 잠잠하지 아니하며 예루살렘을 위하여 쉬지 아니할 것인즉',
+        '나는 시온의 공이가 빛 같이. 예루살렘의 구원이 횟불 같이 나타나도록. 시온을 위하여 잠잠하지 아니하며. 예루살렘 을 위하 여 쉬지 아니할 것 인 즉.',
+      );
+      expect(isaiahPr13.okCount, isaiahPr13.totalWords);
+
+      // Wrong vs missing classification (first word omitted, one word misread).
+      final diffRes = KoreanSttAligner.alignSpeechToVerse(
+        '복 있는 사람은 악인의 꾀를 좇지 아니하며',
+        '있는 사람은 악인의 배를 좇지 아니하며',
+      );
+      expect(diffRes.words[0].status, AlignedWordStatus.missing);
+      expect(diffRes.words[4].status, AlignedWordStatus.wrong);
+      expect(diffRes.words[4].spokenFragment, '배를');
+
+      // N-best selector prefers exact biblical wording among phonetic near-ties.
+      final best = KoreanSttAligner.selectBestTranscript(
+        '나는 시온의 공의가 빛 같이',
+        [
+          ['나는 시온의 공예가 빚 같이', '나는 시온의 공의가 빛 같이'],
+        ],
+      );
+      expect(best, '나는 시온의 공의가 빛 같이');
     });
   });
 }
