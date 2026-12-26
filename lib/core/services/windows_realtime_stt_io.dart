@@ -34,6 +34,95 @@ class RealtimeSttModelSpec {
   });
 }
 
+/// Adaptive RMS-based automatic gain control with noise-floor gating and
+/// soft-knee limiting so quiet 100%-volume desktop mics stay in optimal
+/// Silero VAD / ASR range without boosting pure silence or clipping spikes.
+class StreamingAgc {
+  final double targetRms;
+  final double maxGain;
+  final double minSpeechRms;
+  final double initialGain;
+  double _gain;
+  double _noiseFloorRms;
+
+  StreamingAgc({
+    this.targetRms = 0.09,
+    this.maxGain = 18.0,
+    this.minSpeechRms = 0.0020,
+    this.initialGain = 4.0,
+    double noiseFloorInit = 0.0008,
+  })  : _gain = initialGain,
+        _noiseFloorRms = noiseFloorInit;
+
+  double get currentGain => _gain;
+  double get noiseFloorRms => _noiseFloorRms;
+
+  void reset() {
+    _gain = initialGain;
+    _noiseFloorRms = 0.0008;
+  }
+
+  static double _tanh(double x) {
+    if (x > 10.0) return 1.0;
+    if (x < -10.0) return -1.0;
+    final e2x = exp(2.0 * x);
+    return (e2x - 1.0) / (e2x + 1.0);
+  }
+
+  static double _softLimit(double sample) {
+    const knee = 0.85;
+    const headroom = 0.14;
+    final a = sample.abs();
+    if (a <= knee) return sample;
+    final limited = knee + headroom * _tanh((a - knee) / headroom);
+    return sample < 0 ? -limited : limited;
+  }
+
+  Float32List process(Float32List samples) {
+    if (samples.isEmpty) return Float32List(0);
+
+    double sumSq = 0.0;
+    double peak = 0.0;
+    for (int i = 0; i < samples.length; i++) {
+      final s = samples[i];
+      sumSq += s * s;
+      final a = s.abs();
+      if (a > peak) peak = a;
+    }
+    final rms = sqrt(sumSq / samples.length);
+
+    if (rms < _noiseFloorRms) {
+      _noiseFloorRms = 0.8 * _noiseFloorRms + 0.2 * rms;
+    } else if (rms < _noiseFloorRms * 1.8 && rms < 0.006) {
+      _noiseFloorRms = 0.985 * _noiseFloorRms + 0.015 * rms;
+    }
+
+    final peakLimitGain = peak > 1e-6 ? 0.92 / peak : maxGain;
+    final speechGate = max(_noiseFloorRms * 2.2, minSpeechRms);
+    final isSpeech = rms > speechGate;
+
+    if (isSpeech) {
+      final desired = min((targetRms / rms).clamp(1.0, maxGain), peakLimitGain);
+      if (peak * _gain > 0.94) {
+        _gain = min(_gain, peakLimitGain).clamp(1.0, maxGain);
+      } else if (desired < _gain) {
+        _gain = (0.5 * _gain + 0.5 * desired).clamp(1.0, maxGain);
+      } else {
+        // Responsive ramp-up so opening words (e.g. "나는") are caught promptly.
+        _gain = (0.55 * _gain + 0.45 * desired).clamp(1.0, maxGain);
+      }
+    } else if (peak * _gain > 0.94) {
+      _gain = min(_gain, peakLimitGain).clamp(1.0, maxGain);
+    }
+
+    final out = Float32List(samples.length);
+    for (int i = 0; i < samples.length; i++) {
+      out[i] = _softLimit(samples[i] * _gain);
+    }
+    return out;
+  }
+}
+
 class RealtimeSttDiagnostics {
   final WindowsSttEngine engine;
   final bool vadLoaded;
@@ -43,6 +132,10 @@ class RealtimeSttDiagnostics {
   final int elapsedMs;
   final double peak;
   final double avgRms;
+  final double postAgcPeak;
+  final double postAgcRms;
+  final double avgGain;
+  final double maxGain;
   final int clippedSamples;
   final int segmentsCommitted;
   final int lastSegmentSamples;
@@ -60,6 +153,10 @@ class RealtimeSttDiagnostics {
     this.elapsedMs = 0,
     this.peak = 0.0,
     this.avgRms = 0.0,
+    this.postAgcPeak = 0.0,
+    this.postAgcRms = 0.0,
+    this.avgGain = 1.0,
+    this.maxGain = 1.0,
     this.clippedSamples = 0,
     this.segmentsCommitted = 0,
     this.lastSegmentSamples = 0,
@@ -82,8 +179,11 @@ class RealtimeSttDiagnostics {
         ? '내장 엔드포인트'
         : (vadLoaded ? 'Silero VAD' : '에너지 VAD 대체');
     final ratio = rateRatio > 0 ? '${rateRatio.toStringAsFixed(2)}x' : '-';
+    final gainLabel = postAgcPeak > 0
+        ? ' → AGC ${postAgcPeak.toStringAsFixed(2)} (${avgGain.toStringAsFixed(1)}x)'
+        : '';
     return '$vadLabel · 수음 ${capturedSec.toStringAsFixed(1)}s/${elapsedSec.toStringAsFixed(1)}s ($ratio) · '
-        'Peak ${peak.toStringAsFixed(2)} · RMS ${avgRms.toStringAsFixed(3)} · 구간 $segmentsCommitted';
+        'Peak ${peak.toStringAsFixed(2)}$gainLabel · 구간 $segmentsCommitted';
   }
 
   String formatReport({
@@ -121,9 +221,14 @@ class RealtimeSttDiagnostics {
       '16kHz환산 ${capturedSec.toStringAsFixed(2)}s (비율 $ratioText) / '
       '청크 $chunks개 ($minChunkBytes~${maxChunkBytes}B)',
     );
+    final agcInfo = postAgcPeak > 0
+        ? ' → AGC 후 Peak ${postAgcPeak.toStringAsFixed(3)} / '
+            'RMS ${postAgcRms.toStringAsFixed(4)} '
+            '(평균 ${avgGain.toStringAsFixed(1)}x, 최대 ${maxGain.toStringAsFixed(1)}x)'
+        : '';
     lines.add(
-      '[음량] Peak ${peak.toStringAsFixed(3)} / '
-      'RMS ${avgRms.toStringAsFixed(4)} / 클리핑 $clippedSamples샘플',
+      '[음량] 원음 Peak ${peak.toStringAsFixed(3)} / '
+      'RMS ${avgRms.toStringAsFixed(4)}$agcInfo / 클리핑 $clippedSamples샘플',
     );
     lines.add(
       '[분할] 확정구간 $segmentsCommitted회 / '
@@ -199,6 +304,7 @@ class WindowsRealtimeSttService {
   ];
 
   final AudioRecorder _recorder = AudioRecorder();
+  final StreamingAgc _agc = StreamingAgc();
   StreamSubscription<Uint8List>? _audioSub;
   int? _pcmCarryByte;
 
@@ -228,6 +334,10 @@ class WindowsRealtimeSttService {
   int _diagTotalSamples = 0;
   double _diagPeak = 0.0;
   double _diagSumSq = 0.0;
+  double _diagPostPeak = 0.0;
+  double _diagPostSumSq = 0.0;
+  double _diagGainSum = 0.0;
+  double _diagMaxGain = 1.0;
   int _diagClipped = 0;
   int _diagSegments = 0;
   int _diagLastSegSamples = 0;
@@ -246,6 +356,10 @@ class WindowsRealtimeSttService {
     final avgRms = _diagTotalSamples > 0
         ? sqrt(_diagSumSq / _diagTotalSamples)
         : 0.0;
+    final postRms = _diagTotalSamples > 0
+        ? sqrt(_diagPostSumSq / _diagTotalSamples)
+        : 0.0;
+    final avgGain = _diagChunks > 0 ? _diagGainSum / _diagChunks : 1.0;
     return RealtimeSttDiagnostics(
       engine: _diagEngine,
       vadLoaded: _diagVadLoaded,
@@ -255,6 +369,10 @@ class WindowsRealtimeSttService {
       elapsedMs: _diagWatch.elapsedMilliseconds,
       peak: _diagPeak,
       avgRms: avgRms,
+      postAgcPeak: _diagPostPeak,
+      postAgcRms: postRms,
+      avgGain: avgGain,
+      maxGain: _diagMaxGain,
       clippedSamples: _diagClipped,
       segmentsCommitted: _diagSegments,
       lastSegmentSamples: _diagLastSegSamples,
@@ -270,6 +388,10 @@ class WindowsRealtimeSttService {
     _diagTotalSamples = 0;
     _diagPeak = 0.0;
     _diagSumSq = 0.0;
+    _diagPostPeak = 0.0;
+    _diagPostSumSq = 0.0;
+    _diagGainSum = 0.0;
+    _diagMaxGain = 1.0;
     _diagClipped = 0;
     _diagSegments = 0;
     _diagLastSegSamples = 0;
@@ -277,9 +399,15 @@ class WindowsRealtimeSttService {
     _diagMinChunkBytes = 0;
     _diagMaxChunkBytes = 0;
     _diagWatch.reset();
+    _agc.reset();
   }
 
-  void _recordChunkDiagnostics(Uint8List rawChunk, Float32List samples) {
+  void _recordChunkDiagnostics(
+    Uint8List rawChunk,
+    Float32List rawSamples,
+    Float32List boostedSamples,
+    double appliedGain,
+  ) {
     _diagChunks++;
     final lenBytes = rawChunk.length;
     if (_diagMinChunkBytes == 0 || lenBytes < _diagMinChunkBytes) {
@@ -288,13 +416,20 @@ class WindowsRealtimeSttService {
     if (lenBytes > _diagMaxChunkBytes) {
       _diagMaxChunkBytes = lenBytes;
     }
-    _diagTotalSamples += samples.length;
-    for (int i = 0; i < samples.length; i++) {
-      final s = samples[i];
+    _diagTotalSamples += rawSamples.length;
+    _diagGainSum += appliedGain;
+    if (appliedGain > _diagMaxGain) _diagMaxGain = appliedGain;
+    for (int i = 0; i < rawSamples.length; i++) {
+      final s = rawSamples[i];
       final a = s.abs();
       if (a > _diagPeak) _diagPeak = a;
       if (a >= 0.995) _diagClipped++;
       _diagSumSq += s * s;
+
+      final b = boostedSamples[i];
+      final ba = b.abs();
+      if (ba > _diagPostPeak) _diagPostPeak = ba;
+      _diagPostSumSq += b * b;
     }
   }
 
@@ -716,10 +851,11 @@ class WindowsRealtimeSttService {
           final aligned = _alignPcm16Bytes(chunk);
           if (aligned.isEmpty) return;
           final samples = pcm16ToFloat32(aligned);
-          _recordChunkDiagnostics(chunk, samples);
+          final boosted = _agc.process(samples);
+          _recordChunkDiagnostics(chunk, samples, boosted, _agc.currentGain);
           _workerSendPort?.send(<String, dynamic>{
             'cmd': 'audio',
-            'pcm': TransferableTypedData.fromList([samples]),
+            'pcm': TransferableTypedData.fromList([boosted]),
           });
         },
         onError: (Object err) {
@@ -934,9 +1070,10 @@ class _SherpaWorker {
   static const int _minPartialSamples = 5600; // 0.35s
   static const int _partialStepSamples = 1600; // 0.10s new audio
   static const int _partialIntervalMs = 360;
-  static const int _maxSegmentSamples = 16000 * 10; // 10s safety cap
-  static const int _fallbackSilenceCommitSamples = 8800; // 0.55s
-  static const double _fallbackSpeechRms = 0.011;
+  static const int _maxSegmentSamples = 16000 * 16; // 16s safety cap for long verses
+  static const int _preRollMaxSamples = 5600; // 0.35s pre-roll to preserve opening word
+  static const int _fallbackSilenceCommitSamples = 13600; // 0.85s
+  static const double _fallbackSpeechRms = 0.025;
 
   String _engineName = '';
   sherpa_onnx.OfflineRecognizer? _offlineRec;
@@ -950,6 +1087,7 @@ class _SherpaWorker {
   String _lastEmitted = '';
 
   final List<double> _activeBuffer = [];
+  final List<double> _preRollBuffer = [];
   final List<double> _vadCarry = [];
   int _samplesSinceDecode = 0;
   int _silenceSamples = 0;
@@ -998,7 +1136,7 @@ class _SherpaWorker {
             senseVoice: sherpa_onnx.OfflineSenseVoiceModelConfig(
               model: '$modelDir${sep}model.int8.onnx',
               language: 'ko',
-              useInverseTextNormalization: false,
+              useInverseTextNormalization: true,
             ),
             tokens: '$modelDir${sep}tokens.txt',
             numThreads: threads,
@@ -1012,11 +1150,11 @@ class _SherpaWorker {
             final vadCfg = sherpa_onnx.VadModelConfig(
               sileroVad: sherpa_onnx.SileroVadModelConfig(
                 model: vadPath,
-                threshold: 0.42,
-                minSilenceDuration: 0.45,
-                minSpeechDuration: 0.18,
+                threshold: 0.35,
+                minSilenceDuration: 0.85,
+                minSpeechDuration: 0.10,
                 windowSize: _vadWindow,
-                maxSpeechDuration: 8.0,
+                maxSpeechDuration: 15.0,
               ),
               sampleRate: _sampleRate,
               numThreads: 1,
@@ -1046,9 +1184,9 @@ class _SherpaWorker {
             debug: false,
           ),
           enableEndpoint: true,
-          rule1MinTrailingSilence: 2.0,
-          rule2MinTrailingSilence: 0.8,
-          rule3MinUtteranceLength: 18,
+          rule1MinTrailingSilence: 3.0,
+          rule2MinTrailingSilence: 1.8,
+          rule3MinUtteranceLength: 30,
         );
         _onlineRec = sherpa_onnx.OnlineRecognizer(cfg);
         _onlineStream = _onlineRec!.createStream();
@@ -1079,6 +1217,7 @@ class _SherpaWorker {
     _activeText = '';
     _lastEmitted = '';
     _activeBuffer.clear();
+    _preRollBuffer.clear();
     _vadCarry.clear();
     _samplesSinceDecode = 0;
     _silenceSamples = 0;
@@ -1169,6 +1308,11 @@ class _SherpaWorker {
       }
 
       if (vad.isDetected()) {
+        if (!_hasSpeechInBuffer && _preRollBuffer.isNotEmpty) {
+          _activeBuffer.addAll(_preRollBuffer);
+          _samplesSinceDecode += _preRollBuffer.length;
+          _preRollBuffer.clear();
+        }
         _hasSpeechInBuffer = true;
         _activeBuffer.addAll(samples);
         _samplesSinceDecode += samples.length;
@@ -1178,6 +1322,7 @@ class _SherpaWorker {
           if (text.isNotEmpty) _committed.add(text);
           _recordSegmentDiag(len);
           _activeBuffer.clear();
+          _preRollBuffer.clear();
           _activeText = '';
           _samplesSinceDecode = 0;
           _hasSpeechInBuffer = false;
@@ -1186,10 +1331,19 @@ class _SherpaWorker {
           _maybePartialDecode();
         }
       } else {
-        // Keep trailing samples gently only while speech hasn't flushed yet.
+        // Keep trailing samples gently while speech hasn't flushed yet;
+        // otherwise maintain a short pre-roll window so opening words aren't clipped.
         if (_hasSpeechInBuffer) {
           _activeBuffer.addAll(samples);
           _samplesSinceDecode += samples.length;
+        } else {
+          _preRollBuffer.addAll(samples);
+          if (_preRollBuffer.length > _preRollMaxSamples) {
+            _preRollBuffer.removeRange(
+              0,
+              _preRollBuffer.length - _preRollMaxSamples,
+            );
+          }
         }
       }
       return;
@@ -1198,6 +1352,11 @@ class _SherpaWorker {
     // Energy-based VAD fallback when Silero VAD file is unavailable.
     final rms = WindowsRealtimeSttService.computeRms(samples);
     if (rms >= _fallbackSpeechRms) {
+      if (!_hasSpeechInBuffer && _preRollBuffer.isNotEmpty) {
+        _activeBuffer.addAll(_preRollBuffer);
+        _samplesSinceDecode += _preRollBuffer.length;
+        _preRollBuffer.clear();
+      }
       _hasSpeechInBuffer = true;
       _silenceSamples = 0;
       _activeBuffer.addAll(samples);
@@ -1212,12 +1371,21 @@ class _SherpaWorker {
         if (text.isNotEmpty) _committed.add(text);
         _recordSegmentDiag(len);
         _activeBuffer.clear();
+        _preRollBuffer.clear();
         _activeText = '';
         _samplesSinceDecode = 0;
         _silenceSamples = 0;
         _hasSpeechInBuffer = false;
         _emitIfChanged();
         return;
+      }
+    } else {
+      _preRollBuffer.addAll(samples);
+      if (_preRollBuffer.length > _preRollMaxSamples) {
+        _preRollBuffer.removeRange(
+          0,
+          _preRollBuffer.length - _preRollMaxSamples,
+        );
       }
     }
 
@@ -1227,6 +1395,7 @@ class _SherpaWorker {
       if (text.isNotEmpty) _committed.add(text);
       _recordSegmentDiag(len);
       _activeBuffer.clear();
+      _preRollBuffer.clear();
       _activeText = '';
       _samplesSinceDecode = 0;
       _silenceSamples = 0;
@@ -1258,10 +1427,17 @@ class _SherpaWorker {
     }
   }
 
-  String _decodeOffline(Float32List rawSamples) {
+  String _decodeOffline(Float32List agcSamples) {
     final rec = _offlineRec;
-    if (rec == null || rawSamples.length < 1600) return '';
-    final normalized = WindowsRealtimeSttService.normalizePcmSamples(rawSamples);
+    if (rec == null || agcSamples.length < 1600) return '';
+    // Samples are already AGC-leveled; apply only a gentle peak polish to avoid
+    // amplifying quiet room-noise segments.
+    final normalized = WindowsRealtimeSttService.normalizePcmSamples(
+      agcSamples,
+      targetPeak: 0.82,
+      maxGain: 2.0,
+      minPeak: 0.05,
+    );
     final stream = rec.createStream();
     try {
       stream.acceptWaveform(samples: normalized, sampleRate: _sampleRate);
@@ -1302,6 +1478,14 @@ class _SherpaWorker {
       final vad = _vad;
       bool committedFromVad = false;
       if (vad != null) {
+        if (_vadCarry.isNotEmpty) {
+          final padded = Float32List(_vadWindow);
+          for (int i = 0; i < _vadCarry.length && i < _vadWindow; i++) {
+            padded[i] = _vadCarry[i];
+          }
+          vad.acceptWaveform(padded);
+          _vadCarry.clear();
+        }
         vad.flush();
         while (!vad.isEmpty()) {
           final seg = vad.front();
@@ -1317,13 +1501,14 @@ class _SherpaWorker {
       }
       if (!committedFromVad && _activeBuffer.length >= 2400) {
         final buf = Float32List.fromList(_activeBuffer);
-        if (WindowsRealtimeSttService.computeRms(buf) >= 0.006) {
+        if (WindowsRealtimeSttService.computeRms(buf) >= 0.015) {
           final tail = _decodeOffline(buf);
           if (tail.isNotEmpty) _committed.add(tail);
           _recordSegmentDiag(buf.length);
         }
       }
       _activeBuffer.clear();
+      _preRollBuffer.clear();
       _vadCarry.clear();
       _activeText = '';
       _hasSpeechInBuffer = false;

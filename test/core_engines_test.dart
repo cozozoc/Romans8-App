@@ -505,9 +505,9 @@ void main() {
       final bd = ByteData.sublistView(processed);
       expect(bd.getUint32(4, Endian.little), 36 + 9600 * 2);
       expect(bd.getUint32(40, Endian.little), 9600 * 2);
-      // Leading pad stays zero; boosted peak reaches ~8× (9600).
+      // Leading pad stays zero; boosted peak reaches ~16× (19200).
       expect(bd.getInt16(44, Endian.little), 0);
-      expect(bd.getInt16(44 + 1600 * 2, Endian.little), 9600);
+      expect(bd.getInt16(44 + 1600 * 2, Endian.little), 19200);
       // Trailing pad stays zero.
       expect(bd.getInt16(processed.length - 2, Endian.little), 0);
 
@@ -711,6 +711,118 @@ void main() {
       expect(report, contains('비율 3.00x'));
       expect(report, contains('클리핑 3샘플'));
       expect(report, contains('확정구간 2회'));
+    });
+
+    test('StreamingAgc boosts quiet speech, ignores silence, and prevents clipping',
+        () {
+      // Quiet 100%-volume desktop mic speech (matching real Isaiah 62:1 report).
+      final quietSpeech = Float32List(512);
+      for (int i = 0; i < quietSpeech.length; i++) {
+        quietSpeech[i] = (i.isEven ? 1.0 : -1.0) * 0.0056;
+      }
+      final agc = StreamingAgc();
+      Float32List out = Float32List(0);
+      for (int c = 0; c < 8; c++) {
+        out = agc.process(quietSpeech);
+      }
+      final outRms = WindowsRealtimeSttService.computeRms(out);
+      expect(agc.currentGain, greaterThan(10.0));
+      expect(outRms, greaterThan(0.065));
+      expect(outRms, lessThan(0.12));
+
+      // Pure room noise should not pump gain upward.
+      final noise = Float32List(512);
+      for (int i = 0; i < noise.length; i++) {
+        noise[i] = (i.isEven ? 1.0 : -1.0) * 0.0005;
+      }
+      final noiseAgc = StreamingAgc();
+      final initial = noiseAgc.currentGain;
+      final noiseOut = noiseAgc.process(noise);
+      expect(noiseAgc.currentGain, initial);
+      expect(WindowsRealtimeSttService.computeRms(noiseOut), lessThan(0.005));
+
+      // Loud headset mic must immediately reduce gain and avoid hard clipping.
+      final loud = Float32List(512);
+      for (int i = 0; i < loud.length; i++) {
+        loud[i] = (i.isEven ? 1.0 : -1.0) * 0.85;
+      }
+      final loudAgc = StreamingAgc();
+      final loudOut = loudAgc.process(loud);
+      double loudPeak = 0.0;
+      for (final s in loudOut) {
+        if (s.abs() > loudPeak) loudPeak = s.abs();
+      }
+      expect(loudAgc.currentGain, lessThanOrEqualTo(1.15));
+      expect(loudPeak, lessThan(0.99));
+
+      // High-crest spike (Peak 0.383, RMS ~0.0148) must still boost body safely.
+      final spiky = Float32List(512);
+      for (int i = 0; i < spiky.length; i++) {
+        spiky[i] = i == 0 ? 0.383 : (i.isEven ? 0.010 : -0.010);
+      }
+      final spikeAgc = StreamingAgc();
+      final spikeOut = spikeAgc.process(spiky);
+      double spikePeak = 0.0;
+      for (final s in spikeOut) {
+        if (s.abs() > spikePeak) spikePeak = s.abs();
+      }
+      expect(spikePeak, lessThan(0.99));
+      expect(spikeAgc.currentGain, lessThanOrEqualTo(0.92 / 0.383 + 0.01));
+
+      // Post-AGC fields format cleanly in diagnostics report.
+      const diag = RealtimeSttDiagnostics(
+        engine: WindowsSttEngine.senseVoiceRealtime,
+        vadLoaded: true,
+        chunks: 100,
+        totalSamples: 160000,
+        elapsedMs: 10000,
+        peak: 0.053,
+        avgRms: 0.0056,
+        postAgcPeak: 0.72,
+        postAgcRms: 0.082,
+        avgGain: 12.8,
+        maxGain: 16.0,
+      );
+      final report = diag.formatReport();
+      expect(report, contains('원음 Peak 0.053'));
+      expect(report, contains('AGC 후 Peak 0.720'));
+      expect(report, contains('평균 12.8x'));
+      expect(diag.toCompactLine(), contains('AGC 0.72'));
+    });
+
+    test('KaraokeEngine prevents short-prefix teleport on real Isaiah 62:1 transcripts',
+        () {
+      const isaiah62v1 = [
+        VerseEntry(
+          bookKey: 'krv-isaiah-62',
+          verseNum: 1,
+          label: '이사야 62장 1절',
+          text:
+              '나는 시온의 공의가 빛 같이, 예루살렘의 구원이 횃불 같이 나타나도록 시온을 위하여 잠잠하지 아니하며 예루살렘을 위하여 쉬지 아니할 것인즉',
+        ),
+      ];
+
+      // Real Zipformer output: "시온의"(시오늬) must NOT fuzzy-match "시온을"(시오느)
+      // or short-prefix jump 25 chars ahead and wipe out the middle recognized words.
+      const zipformerSpoken =
+          '나는 시원이 01까 치. 예루살렘의 구원이 뿔뿔같이 나타나도록 시온을 위하여 잠잠하지 안 할 것인지';
+      final zipReport = KaraokeEngine.gradePassage(
+        isaiah62v1,
+        zipformerSpoken,
+        elapsedSeconds: 30,
+      );
+      expect(zipReport.overallAccuracy, greaterThanOrEqualTo(0.50));
+      expect(zipReport.overallAccuracy, lessThan(0.75));
+
+      // Real SenseVoice output stays at ~95%.
+      const senseVoiceSpoken =
+          '시 온의 공 예가 빚 같이 예루살렘 의 구 원이 햇불 같이 나타나 도록 시온 을 위하 여 잠잠 하지 아니 하며 예루살렘을 위하여 쉬지 아니할 것인지즉';
+      final svReport = KaraokeEngine.gradePassage(
+        isaiah62v1,
+        senseVoiceSpoken,
+        elapsedSeconds: 22,
+      );
+      expect(svReport.overallAccuracy, greaterThanOrEqualTo(0.94));
     });
   });
 }

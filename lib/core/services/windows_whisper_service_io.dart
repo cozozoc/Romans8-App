@@ -171,7 +171,7 @@ class WindowsWhisperService {
   static Uint8List normalizeAndPadWav(
     Uint8List bytes, {
     double targetPeak = 0.85,
-    double maxGain = 8.0,
+    double maxGain = 16.0,
     double minPeak = 0.005,
     int leadPadMs = 100,
     int trailPadMs = 400,
