@@ -1,6 +1,7 @@
 import 'dart:math';
 import '../models/bible_book.dart';
 import 'blank_engine.dart';
+import 'korean_stt_aligner.dart';
 
 class SyllableTiming {
   final String char;
@@ -70,6 +71,8 @@ class VerseGradeResult {
   final int totalWords;
   final List<String> wordTokens;
   final Set<int> matchedWordIndices;
+  final List<AlignedWordStatus> wordStatuses;
+  final List<String> spokenFragments;
 
   const VerseGradeResult({
     required this.verse,
@@ -79,9 +82,21 @@ class VerseGradeResult {
     required this.totalWords,
     this.wordTokens = const [],
     this.matchedWordIndices = const {},
+    this.wordStatuses = const [],
+    this.spokenFragments = const [],
   });
 
   bool isWordMatched(int tokenIdx) => matchedWordIndices.contains(tokenIdx);
+
+  AlignedWordStatus? statusOf(int tokenIdx) =>
+      tokenIdx >= 0 && tokenIdx < wordStatuses.length
+          ? wordStatuses[tokenIdx]
+          : null;
+
+  String spokenFragmentOf(int tokenIdx) =>
+      tokenIdx >= 0 && tokenIdx < spokenFragments.length
+          ? spokenFragments[tokenIdx]
+          : '';
 }
 
 class PassageGradeReport {
@@ -136,13 +151,15 @@ class KaraokeEngine {
     caseSensitive: false,
   );
 
-  /// Removes non-speech tags emitted by Whisper (e.g. `[음악]`, `(박수)`).
+  /// Removes non-speech tags emitted by Whisper (e.g. `[음악]`, `(박수)`)
+  /// and collapses 4+ consecutive repeated hallucination loops.
   static String stripWhisperArtifacts(String raw) {
-    return raw
+    final cleaned = raw
         .replaceAll(_bracketTagRe, ' ')
         .replaceAll(_parenNoiseRe, ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
+    return KoreanSttAligner.cleanWhisperHallucinations(cleaned);
   }
 
   static String normalizeKorean(String s) {
@@ -585,7 +602,60 @@ class KaraokeEngine {
     bool strict = false,
   }) {
     final cleanedInput = stripWhisperArtifacts(spokenTranscript);
-    final cleanSpoken = normalizeKorean(cleanedInput);
+    if (!strict && verses.length == 1) {
+      final v = verses.first;
+      final tokens = BlankEngine.splitWords(v.text);
+      final aligned = KoreanSttAligner.alignSpeechToVerse(v.text, cleanedInput);
+      final matchedIndices = <int>{};
+      final wordStatuses = <AlignedWordStatus>[];
+      final spokenFragments = <String>[];
+      for (int i = 0; i < aligned.words.length; i++) {
+        final w = aligned.words[i];
+        wordStatuses.add(w.status);
+        spokenFragments.add(w.spokenFragment);
+        if (w.status == AlignedWordStatus.ok) {
+          matchedIndices.add(w.wordIdx);
+        }
+      }
+      final acc =
+          aligned.totalWords == 0 ? 1.0 : aligned.okCount / aligned.totalWords;
+      final passed = acc >= 0.72;
+      final result = VerseGradeResult(
+        verse: v,
+        accuracy: acc,
+        passed: passed,
+        matchedWords: aligned.okCount,
+        totalWords: aligned.totalWords,
+        wordTokens: tokens,
+        matchedWordIndices: matchedIndices,
+        wordStatuses: wordStatuses,
+        spokenFragments: spokenFragments,
+      );
+      return PassageGradeReport(
+        results: [result],
+        overallAccuracy: acc,
+        passedCount: passed ? 1 : 0,
+        elapsedSeconds: elapsedSeconds,
+        spokenTranscript: cleanedInput,
+      );
+    }
+
+    final effectiveInput = (!strict && cleanedInput.contains(RegExp(r'\d')))
+        ? () {
+            final expectedAll = verses
+                .map((v) => KoreanSttAligner.cleanWord(v.text))
+                .join()
+                .replaceAll(RegExp(r'\s+'), '');
+            return cleanedInput
+                .split(RegExp(r'\s+'))
+                .map((w) => KoreanSttAligner.expandDigitsInWord(
+                      KoreanSttAligner.cleanWord(w),
+                      expectedAll,
+                    ))
+                .join(' ');
+          }()
+        : cleanedInput;
+    final cleanSpoken = normalizeKorean(effectiveInput);
     final matchSpoken = strict ? cleanSpoken : toPhoneticKorean(cleanSpoken);
     final results = <VerseGradeResult>[];
     int cursor = 0;

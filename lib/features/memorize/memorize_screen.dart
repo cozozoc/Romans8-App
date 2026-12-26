@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/bible_book.dart';
 import '../../core/services/blank_engine.dart';
 import '../../core/services/karaoke_engine.dart';
+import '../../core/services/korean_stt_aligner.dart';
 import '../../core/services/speech_service.dart';
 import '../../core/services/tts_service.dart';
 import '../../core/services/windows_realtime_stt.dart';
@@ -607,7 +608,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                           ),
                           PillSegmentOption(
                             value: WindowsSttEngine.zipformerStreaming,
-                            label: 'Zipformer',
+                            label: 'Zipformer (비권장)',
                           ),
                           PillSegmentOption(
                             value: WindowsSttEngine.whisperTurbo,
@@ -786,6 +787,67 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
                       ),
                     ),
                   ),
+                ],
+                if (_lastResult != null &&
+                    _lastResult!.wordStatuses.isNotEmpty) ...[
+                  () {
+                    final res = _lastResult!;
+                    final diffs = <Widget>[];
+                    for (int i = 0; i < res.wordTokens.length; i++) {
+                      final st = res.statusOf(i);
+                      if (st == AlignedWordStatus.wrong) {
+                        final frag = res.spokenFragmentOf(i);
+                        diffs.add(
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: p.dangerSoft,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              frag.isNotEmpty
+                                  ? '오독: ${res.wordTokens[i]} ← "$frag"'
+                                  : '오독: ${res.wordTokens[i]}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: p.danger,
+                              ),
+                            ),
+                          ),
+                        );
+                      } else if (st == AlignedWordStatus.missing) {
+                        diffs.add(
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: p.goldSoft,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '누락: ${res.wordTokens[i]}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: p.gold,
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                    if (diffs.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: diffs,
+                      ),
+                    );
+                  }(),
                 ],
               ],
             ),
@@ -1065,6 +1127,7 @@ class _MemorizeScreenState extends State<MemorizeScreen> {
       final ok = await _speech.startListening(
         windowsSttEngine: engine,
         whisperModelTier: WhisperModelTier.accurate,
+        targetVerseText: cur.text,
         onStatus: (p, msg) {
           if (!mounted) return;
           setState(() {

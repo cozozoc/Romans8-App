@@ -267,9 +267,9 @@ class WindowsRealtimeSttService {
     extractedDirName: 'sherpa-onnx-streaming-zipformer-korean-2024-06-16',
     minArchiveBytes: 300 * 1024 * 1024,
     approxBytes: 418218652,
-    shortLabel: '스트리밍 · Zipformer',
-    label: 'Zipformer · 스트리밍 (한국어)',
-    description: '한국어 전용 네이티브 스트리밍 모델입니다 (초기 다운로드 399MB, 압축 해제 후 약 126MB 유지).',
+    shortLabel: 'Zipformer · 비권장',
+    label: 'Zipformer · 스트리밍 (일상 대화용 · 성경 비권장)',
+    description: '일상 대화(KsponSpeech) 학습 모델로 성경 고유명사·문어체 오인식이 잦습니다. SenseVoice · 실시간 사용을 권장합니다.',
   );
 
   static const RealtimeSttModelSpec _whisperFallbackSpec = RealtimeSttModelSpec(

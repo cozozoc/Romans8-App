@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import '../models/bible_book.dart';
+import 'korean_stt_aligner.dart';
 import 'windows_realtime_stt.dart';
 import 'windows_whisper_service.dart';
 
@@ -23,6 +24,7 @@ class SpeechService {
 
   final List<String> _committedSegments = [];
   String _currentUtterance = '';
+  String? _targetVerseText;
 
   void Function(String text, bool isFinal)? _activeOnResult;
   void Function(double? progress, String status)? _activeOnStatus;
@@ -198,7 +200,22 @@ class SpeechService {
         onResult: (res) {
           if (sessionId != _sessionId) return;
           _consecutiveErrors = 0;
-          _currentUtterance = res.recognizedWords;
+          String chosen = res.recognizedWords;
+          final target = _targetVerseText;
+          if (target != null &&
+              target.isNotEmpty &&
+              res.alternates.length > 1) {
+            final alts = res.alternates
+                .map((a) => a.recognizedWords.trim())
+                .where((s) => s.isNotEmpty)
+                .toList();
+            if (alts.length > 1) {
+              final best =
+                  KoreanSttAligner.selectBestTranscript(target, [alts]);
+              if (best.isNotEmpty) chosen = best;
+            }
+          }
+          _currentUtterance = chosen;
           if (_continuous) {
             if (res.finalResult) {
               _commitCurrentUtterance();
@@ -207,7 +224,7 @@ class SpeechService {
               _activeOnResult?.call(_combinedTranscript, false);
             }
           } else {
-            _activeOnResult?.call(res.recognizedWords, res.finalResult);
+            _activeOnResult?.call(chosen, res.finalResult);
             if (res.finalResult) {
               _shouldKeepListening = false;
             }
@@ -226,12 +243,14 @@ class SpeechService {
     void Function(double? progress, String status)? onStatus,
     String localeId = 'ko_KR',
     bool continuous = false,
+    String? targetVerseText,
     WhisperModelTier whisperModelTier = WhisperModelTier.accurate,
     WindowsSttEngine windowsSttEngine = WindowsSttEngine.senseVoiceRealtime,
   }) async {
     final sessionId = ++_sessionId;
     _committedSegments.clear();
     _currentUtterance = '';
+    _targetVerseText = targetVerseText;
     _consecutiveErrors = 0;
     _paused = false;
     _continuous = continuous;
@@ -370,6 +389,7 @@ class SpeechService {
     _sessionId++;
     _committedSegments.clear();
     _currentUtterance = '';
+    _targetVerseText = null;
 
     if (_useWindowsDesktop) {
       await _winWhisper.cancel();

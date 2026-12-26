@@ -394,7 +394,7 @@ class _ReadAloudScreenState extends State<ReadAloudScreen> {
                         ),
                         PillSegmentOption(
                           value: WindowsSttEngine.zipformerStreaming,
-                          label: 'Zipformer · 스트리밍',
+                          label: 'Zipformer (비권장)',
                         ),
                       ],
                     ),
