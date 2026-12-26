@@ -25,6 +25,34 @@ class RealtimeSttModelSpec {
   });
 }
 
+class StreamingAgc {
+  final double targetRms;
+  final double maxGain;
+  final double minSpeechRms;
+  final double initialGain;
+  double _gain;
+  double _noiseFloorRms;
+
+  StreamingAgc({
+    this.targetRms = 0.09,
+    this.maxGain = 18.0,
+    this.minSpeechRms = 0.0020,
+    this.initialGain = 4.0,
+    double noiseFloorInit = 0.0008,
+  })  : _gain = initialGain,
+        _noiseFloorRms = noiseFloorInit;
+
+  double get currentGain => _gain;
+  double get noiseFloorRms => _noiseFloorRms;
+
+  void reset() {
+    _gain = initialGain;
+    _noiseFloorRms = 0.0008;
+  }
+
+  Float32List process(Float32List samples) => Float32List.fromList(samples);
+}
+
 class RealtimeSttDiagnostics {
   final WindowsSttEngine engine;
   final bool vadLoaded;
@@ -34,6 +62,10 @@ class RealtimeSttDiagnostics {
   final int elapsedMs;
   final double peak;
   final double avgRms;
+  final double postAgcPeak;
+  final double postAgcRms;
+  final double avgGain;
+  final double maxGain;
   final int clippedSamples;
   final int segmentsCommitted;
   final int lastSegmentSamples;
@@ -51,6 +83,10 @@ class RealtimeSttDiagnostics {
     this.elapsedMs = 0,
     this.peak = 0.0,
     this.avgRms = 0.0,
+    this.postAgcPeak = 0.0,
+    this.postAgcRms = 0.0,
+    this.avgGain = 1.0,
+    this.maxGain = 1.0,
     this.clippedSamples = 0,
     this.segmentsCommitted = 0,
     this.lastSegmentSamples = 0,
@@ -74,8 +110,11 @@ class RealtimeSttDiagnostics {
         ? '내장 엔드포인트'
         : (vadLoaded ? 'Silero VAD' : '에너지 VAD 대체');
     final ratio = rateRatio > 0 ? '${rateRatio.toStringAsFixed(2)}x' : '-';
+    final gainLabel = postAgcPeak > 0
+        ? ' → AGC ${postAgcPeak.toStringAsFixed(2)} (${avgGain.toStringAsFixed(1)}x)'
+        : '';
     return '$vadLabel · 수음 ${capturedSec.toStringAsFixed(1)}s/${elapsedSec.toStringAsFixed(1)}s ($ratio) · '
-        'Peak ${peak.toStringAsFixed(2)} · RMS ${avgRms.toStringAsFixed(3)} · 구간 $segmentsCommitted';
+        'Peak ${peak.toStringAsFixed(2)}$gainLabel · 구간 $segmentsCommitted';
   }
 
   String formatReport({
@@ -113,9 +152,14 @@ class RealtimeSttDiagnostics {
       '16kHz환산 ${capturedSec.toStringAsFixed(2)}s (비율 $ratioText) / '
       '청크 $chunks개 ($minChunkBytes~${maxChunkBytes}B)',
     );
+    final agcInfo = postAgcPeak > 0
+        ? ' → AGC 후 Peak ${postAgcPeak.toStringAsFixed(3)} / '
+            'RMS ${postAgcRms.toStringAsFixed(4)} '
+            '(평균 ${avgGain.toStringAsFixed(1)}x, 최대 ${maxGain.toStringAsFixed(1)}x)'
+        : '';
     lines.add(
-      '[음량] Peak ${peak.toStringAsFixed(3)} / '
-      'RMS ${avgRms.toStringAsFixed(4)} / 클리핑 $clippedSamples샘플',
+      '[음량] 원음 Peak ${peak.toStringAsFixed(3)} / '
+      'RMS ${avgRms.toStringAsFixed(4)}$agcInfo / 클리핑 $clippedSamples샘플',
     );
     lines.add(
       '[분할] 확정구간 $segmentsCommitted회 / '

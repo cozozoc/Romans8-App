@@ -478,10 +478,10 @@ class KaraokeEngine {
     // syllable onsets match, preventing unrelated substitutions like "복이" vs "고기".
     if (target.length == 2) {
       final tUnits = _toJamoUnits(target);
-      final limit = slice.length - 2;
+      final maxOffset = min(slice.length - 2, 8);
       int bestIdx = -1;
       double bestSim = 0.0;
-      for (int i = 0; i <= limit; i++) {
+      for (int i = 0; i <= maxOffset; i++) {
         final cand = slice.substring(i, i + 2);
         final cUnits = _toJamoUnits(cand);
         if (tUnits.length != 6 || cUnits.length != 6) continue;
@@ -504,11 +504,12 @@ class KaraokeEngine {
       return null;
     }
 
-    // Check minor Korean STT vowel/consonant confusion on same-length window.
+    // Check minor Korean STT vowel/consonant confusion on same-length window,
+    // bounded locally so e.g. "시오늬" cannot fuzzy-match "시오느" (시온을) far ahead.
     if (slice.length >= target.length) {
       int bestIdx = -1;
       double bestSim = 0.0;
-      final limit = slice.length - target.length;
+      final limit = min(slice.length - target.length, max(8, target.length * 3));
       for (int i = 0; i <= limit; i++) {
         final cand = slice.substring(i, i + target.length);
         final sim = _hangulSimilarity(target, cand);
@@ -524,9 +525,12 @@ class KaraokeEngine {
     }
 
     // Fallback: Korean suffix/ending variation (e.g. -하였음이라 vs -하였습니다).
+    // Bound the offset tightly so a short prefix (e.g. "시온" from "시온의")
+    // cannot jump far ahead to a later occurrence ("시온을") and skip middle words.
     final prefix = target.substring(0, target.length - 1);
+    final maxPrefixOffset = prefix.length <= 2 ? 6 : 12;
     final prefixIdx = slice.indexOf(prefix);
-    if (prefixIdx != -1) {
+    if (prefixIdx != -1 && prefixIdx <= maxPrefixOffset) {
       return _MatchHit(prefixIdx, prefix.length);
     }
     return null;
