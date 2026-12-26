@@ -1,0 +1,37 @@
+[files]
+extend-exclude = [
+  "assets/data/bible_krv_1961.json",
+  "assets/data/bible_memorize.json",
+  "windows/flutter/generated_*",
+  "linux/flutter/generated_*",
+  "macos/Flutter/Generated*",
+  "ios/Runner/GeneratedPluginRegistrant.*",
+  "android/app/src/main/java/io/flutter/plugins/*",
+  "*.lock",
+  "*.svg",
+  "*.png",
+  "*.ico",
+  "*.jar",
+  "*.storyboard",
+  "*.xib",
+  "*.pbxproj",
+]
+
+[default]
+extend-ignore-re = [
+  "(?i)\\b(nd|te|ot|nt|fo)\\b",
+]
+
+[default.extend-words]
+# Domain/Korean romanization or intentional identifiers
+ba = "ba"
+ser = "ser"
+se = "se"
+fo = "fo"
+krv = "krv"
+jamo = "jamo"
+choseong = "choseong"
+sherpa = "sherpa"
+zipformer = "zipformer"
+silero = "silero"
+wasapi = "wasapi"

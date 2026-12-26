@@ -49,3 +49,19 @@ flutter test
 - Windows: `flutter build windows --release` (배포 시 `whisper/whisper-cli.exe` 동봉 — `.github/workflows/build.yml` 참고)
 - iOS: `flutter build ios --release --no-codesign`
 
+## Auto Release Gate (자동 품질·릴리즈 검증)
+
+PR 및 `v*.*.*` 태그 푸시 시 아래 게이트를 모두 통과해야 네이티브 빌드 및 GitHub 릴리즈가 생성됩니다.
+
+- **영문 오탈자 검사**: `crate-ci/typos` (`.typos.toml`)
+- **깨진 글자 · 인코딩 · 한국어 오탈자 · 데이터 무결성 검사**: `scripts/release_gate.py`
+  - 잘못된 UTF-8, Null 바이트, 예상치 못한 UTF-8 BOM, 대체 문자(`U+FFFD`), 제로폭·BiDi 제어 문자, PUA, 모지바케 패턴 차단
+  - UI/성경 자산 내 단독 한글 자모(초성·모음 엔진 파일 예외), 예상치 못한 CJK/가나 혼입 차단
+  - UI·문서 한국어 오탈자 차단 (1961 개역한글판 원문 자산은 동일성유지권 준수를 위해 맞춤법 예외)
+  - `assets/data/bible_krv_1961.json`(66권·1,189장·31,102절·대한성서공회 출처), `bible_memorize.json`, 충돌 마커, 하드코딩 시크릿 패턴, `pubspec.yaml` 버전/태그 일치 검사
+- **로컬 실행**:
+  ```bash
+  python3 scripts/release_gate.py
+  python3 -m unittest discover -s scripts -p "test_*.py" -v
+  ```
+- **자동 릴리즈 생성**: `pubspec.yaml`의 `version`을 올린 뒤 `vX.Y.Z` 태그를 푸시하면 `.github/workflows/release.yml`이 게이트 → 테스트 → Android APK · Windows x64 ZIP(`whisper-cli.exe` 포함 검증) · iOS 무서명 빌드 → `SHA256SUMS.txt` 생성 → GitHub Release 게시까지 자동 수행합니다. (`workflow_dispatch`로 Draft 사전 검증도 가능합니다.)
