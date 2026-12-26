@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -209,6 +210,24 @@ void main() {
     await tester.tap(find.text('인식된 전체 음성 보기'));
     await tester.pumpAndSettle();
     expect(find.text(verses.first.text), findsOneWidget);
+
+    String? copied;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    expect(find.text('인식 내용 복사'), findsOneWidget);
+    await tester.tap(find.text('인식 내용 복사'));
+    await tester.pumpAndSettle();
+    expect(copied, verses.first.text);
   });
 
   testWidgets(

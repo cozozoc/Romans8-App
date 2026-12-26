@@ -61,6 +61,12 @@ class SpeechService {
     return _winWhisper.getDiagnostics(tier: tier);
   }
 
+  RealtimeSttDiagnostics? get lastRealtimeDiagnostics {
+    if (!_useWindowsDesktop) return null;
+    if (_activeWindowsEngine == WindowsSttEngine.whisperTurbo) return null;
+    return _winRealtime.lastDiagnostics;
+  }
+
   Future<bool> ensureInitialized() async {
     if (_useWindowsDesktop) return true;
     if (_available) return true;

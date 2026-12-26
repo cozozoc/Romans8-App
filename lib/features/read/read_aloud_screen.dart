@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/models/bible_book.dart';
 import '../../core/services/blank_engine.dart';
@@ -176,11 +177,46 @@ class _ReadAloudScreenState extends State<ReadAloudScreen> {
     }
   }
 
+  Future<void> _copyToClipboard(String text, String message) async {
+    if (text.trim().isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  String _buildDiagnosticReport() {
+    final cur = _verses.isNotEmpty ? _verses[_activeIdx] : null;
+    final diag = _speech.lastRealtimeDiagnostics;
+    final engineLabel = WindowsRealtimeSttService.specFor(_realtimeEngine).label;
+    if (diag != null) {
+      return diag.formatReport(
+        verseLabel: cur?.label,
+        originalText: cur?.text,
+        recognizedText: _liveTranscript,
+        engineLabel: engineLabel,
+      );
+    }
+    return [
+      if (cur != null) '[구절] ${cur.label}',
+      if (cur != null) '[원문] ${cur.text}',
+      if (_liveTranscript.isNotEmpty) '[인식] $_liveTranscript',
+      if (_speech.isWindowsDesktop) '[엔진] $engineLabel',
+    ].join('\n');
+  }
+
   Future<void> _toggleMic() async {
     if (_verses.isEmpty || _starting) return;
     if (_listening) {
-      await _speech.stop();
+      final flushed = await _speech.stopAndTranscribe();
       if (!mounted) return;
+      if (flushed.trim().isNotEmpty && flushed != _liveTranscript) {
+        _applyTranscript(flushed);
+      }
       setState(() {
         _listening = false;
         _downloadProgress = null;
@@ -376,6 +412,142 @@ class _ReadAloudScreenState extends State<ReadAloudScreen> {
               ),
             );
           },
+        );
+      },
+    );
+  }
+
+  Future<void> _showTranscriptDialog() async {
+    if (_liveTranscript.trim().isEmpty && _speech.lastRealtimeDiagnostics == null) {
+      return;
+    }
+    final cur = _verses.isNotEmpty ? _verses[_activeIdx] : null;
+    final diag = _speech.lastRealtimeDiagnostics;
+    final fullReport = _buildDiagnosticReport();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final p = ctx.palette;
+        return AlertDialog(
+          title: Text(
+            cur != null ? '실시간 인식 결과 · ${cur.label}' : '실시간 인식 결과',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: p.ink,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '인식된 내용',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: p.accent,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: p.recessed,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: SelectableText(
+                    _liveTranscript.trim().isNotEmpty
+                        ? _liveTranscript
+                        : '(아직 인식된 텍스트가 없습니다)',
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.55,
+                      color: p.ink,
+                    ),
+                  ),
+                ),
+                if (cur != null) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    '현재 구절 원문',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: p.gold,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: p.goldSoft,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: SelectableText(
+                      cur.text,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.55,
+                        color: p.ink,
+                      ),
+                    ),
+                  ),
+                ],
+                if (diag != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: p.recessed,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: SelectableText(
+                      fullReport,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.5,
+                        color: p.inkMuted,
+                        fontFeatures: AppTheme.tabular,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            if (_liveTranscript.trim().isNotEmpty)
+              TextButton.icon(
+                onPressed: () =>
+                    _copyToClipboard(_liveTranscript, '인식된 내용을 복사했습니다.'),
+                icon: const Icon(Icons.copy_rounded, size: 17),
+                label: const Text('인식문 복사'),
+              ),
+            TextButton.icon(
+              onPressed: () =>
+                  _copyToClipboard(fullReport, '원문·인식·진단 결과를 복사했습니다.'),
+              icon: const Icon(Icons.assignment_outlined, size: 17),
+              label: const Text('전체·진단 복사'),
+            ),
+            if (_speech.isWindowsDesktop)
+              TextButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _showEngineSheet();
+                },
+                child: const Text('엔진 변경'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('닫기'),
+            ),
+          ],
         );
       },
     );
@@ -780,23 +952,51 @@ class _ReadAloudScreenState extends State<ReadAloudScreen> {
                               ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text(
-                                _listening && curWordTail.isNotEmpty
-                                    ? curWordTail
-                                    : (_statusMsg.isNotEmpty
-                                        ? _statusMsg
-                                        : '마이크를 켜고 본문을 소리내어 읽으면 자동으로 다음 절로 이동합니다.'),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: _allCompleted ? p.success : p.ink,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: (curWordTail.isNotEmpty ||
+                                        _speech.lastRealtimeDiagnostics != null)
+                                    ? _showTranscriptDialog
+                                    : null,
+                                child: Text(
+                                  curWordTail.isNotEmpty
+                                      ? curWordTail
+                                      : (_statusMsg.isNotEmpty
+                                          ? _statusMsg
+                                          : '마이크를 켜고 본문을 소리내어 읽으면 자동으로 다음 절로 이동합니다.'),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _allCompleted ? p.success : p.ink,
+                                  ),
                                 ),
                               ),
                             ),
+                            if (curWordTail.isNotEmpty) ...[
+                              const SizedBox(width: 4),
+                              IconButton(
+                                tooltip: '인식 내용 복사',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                padding: EdgeInsets.zero,
+                                onPressed: () => _copyToClipboard(
+                                  curWordTail,
+                                  '인식된 내용을 복사했습니다.',
+                                ),
+                                icon: Icon(
+                                  Icons.copy_rounded,
+                                  size: 16,
+                                  color: p.inkMuted,
+                                ),
+                              ),
+                            ],
                             if (_listening && _cursor.totalWords > 0) ...[
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 8, vertical: 3),
@@ -817,16 +1017,48 @@ class _ReadAloudScreenState extends State<ReadAloudScreen> {
                             ],
                           ],
                         ),
-                        if (_speech.isWindowsDesktop) ...[
+                        if (_speech.isWindowsDesktop ||
+                            curWordTail.isNotEmpty) ...[
                           const SizedBox(height: 5),
-                          Text(
-                            WindowsRealtimeSttService.specFor(_realtimeEngine)
-                                .shortLabel,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: p.inkFaint,
-                            ),
+                          Row(
+                            children: [
+                              if (_speech.isWindowsDesktop)
+                                Expanded(
+                                  child: Text(
+                                    _speech.lastRealtimeDiagnostics != null
+                                        ? '${WindowsRealtimeSttService.specFor(_realtimeEngine).shortLabel} · ${_speech.lastRealtimeDiagnostics!.toCompactLine()}'
+                                        : WindowsRealtimeSttService.specFor(
+                                                _realtimeEngine)
+                                            .shortLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: p.inkFaint,
+                                      fontFeatures: AppTheme.tabular,
+                                    ),
+                                  ),
+                                )
+                              else
+                                const Spacer(),
+                              if (curWordTail.isNotEmpty)
+                                InkWell(
+                                  onTap: _showTranscriptDialog,
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(left: 8),
+                                    child: Text(
+                                      '전체·진단 보기',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: p.accent,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ],
                         if (_downloadProgress != null) ...[
