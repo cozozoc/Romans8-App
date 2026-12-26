@@ -12,6 +12,9 @@ extend-exclude = [
   "*.png",
   "*.ico",
   "*.jar",
+  "*.storyboard",
+  "*.xib",
+  "*.pbxproj",
 ]
 
 [default]
