@@ -7,6 +7,31 @@ on:
     branches: [main, master]
 
 jobs:
+  release_gate:
+    name: Release Gate (Encoding · Typos · Assets)
+    runs-on: ubuntu-latest
+    env:
+      LANG: C.UTF-8
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check English typos (typos)
+        uses: crate-ci/typos@v1.53.0
+        with:
+          config: .typos.toml
+      - name: Run text integrity, Korean typo, asset, and version gate
+        run: |
+          set -o pipefail
+          python3 scripts/release_gate.py | tee release_gate.log
+          {
+            echo "### Release Gate 결과"
+            echo '```text'
+            cat release_gate.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run release gate unit tests
+        run: python3 -m unittest discover -s scripts -p "test_*.py" -v
+
   analyze_and_test:
     runs-on: ubuntu-latest
     steps:
@@ -19,7 +44,7 @@ jobs:
       - run: flutter test
 
   build_android:
-    needs: analyze_and_test
+    needs: [release_gate, analyze_and_test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +63,7 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
 
   build_windows:
-    needs: analyze_and_test
+    needs: [release_gate, analyze_and_test]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,7 +96,7 @@ jobs:
           path: build/windows/x64/runner/Release/
 
   build_ios_unsigned:
-    needs: analyze_and_test
+    needs: [release_gate, analyze_and_test]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

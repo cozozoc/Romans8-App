@@ -1,0 +1,236 @@
+name: Auto Release Gate & Publish
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '검증·릴리즈할 태그 (예: v1.0.0). 비워두면 pubspec.yaml 버전을 드래프트로 사용합니다.'
+        required: false
+        type: string
+      draft:
+        description: '초안(Draft) 릴리즈로 생성'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release_gate:
+    name: Release Gate (Encoding · Typos · Assets · Version)
+    runs-on: ubuntu-latest
+    env:
+      LANG: C.UTF-8
+      PYTHONUTF8: '1'
+      EVENT_NAME: ${{ github.event_name }}
+      REF_NAME: ${{ github.ref_name }}
+      INPUT_VERSION: ${{ inputs.version }}
+      INPUT_DRAFT: ${{ inputs.draft }}
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      draft: ${{ steps.meta.outputs.draft }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag metadata
+        id: meta
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$INPUT_VERSION" ]; then
+              TAG="$INPUT_VERSION"
+            else
+              PUB_VER=$(python3 -c "import re, pathlib; m = re.search(r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)', pathlib.Path('pubspec.yaml').read_text(encoding='utf-8'), re.M); print(m.group(1) if m else '')")
+              TAG="v${PUB_VER}"
+            fi
+            DRAFT="${INPUT_DRAFT:-true}"
+          else
+            TAG="$REF_NAME"
+            DRAFT="false"
+          fi
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "draft=$DRAFT" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag=$TAG draft=$DRAFT prerelease=$PRERELEASE"
+
+      - name: Check English typos (typos)
+        uses: crate-ci/typos@v1.53.0
+        with:
+          config: .typos.toml
+
+      - name: Run release gate (UTF-8, mojibake, jamo, Korean typos, Bible assets, tag match)
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -o pipefail
+          python3 scripts/release_gate.py --tag "$TAG" | tee release_gate.log
+          {
+            echo "### Auto Release Gate 통과 ($TAG)"
+            echo '```text'
+            cat release_gate.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run release gate unit tests
+        run: python3 -m unittest discover -s scripts -p "test_*.py" -v
+
+  verify_flutter:
+    name: Flutter Analyze & Test
+    needs: release_gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build_android:
+    name: Package Android APK
+    needs: [release_gate, verify_flutter]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.release_gate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - name: Stage APK for release
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/romans8-android-${TAG}.apk"
+          ls -lh dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/*.apk
+
+  build_windows:
+    name: Package Windows x64 ZIP
+    needs: [release_gate, verify_flutter]
+    runs-on: windows-latest
+    env:
+      TAG: ${{ needs.release_gate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Bundle whisper.cpp Windows x64 CLI
+        shell: pwsh
+        run: |
+          $zip = "$env:TEMP\whisper-bin-x64.zip"
+          Invoke-WebRequest -Uri "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip" -OutFile $zip
+          $dest = "build\windows\x64\runner\Release\whisper"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $sub = Join-Path $dest "Release"
+          if (Test-Path $sub) {
+            Move-Item -Path "$sub\*" -Destination $dest -Force
+            Remove-Item -Path $sub -Recurse -Force
+          }
+          if (-not (Test-Path "$dest\whisper-cli.exe")) {
+            throw "whisper-cli.exe not found in $dest"
+          }
+      - name: Compress and verify Windows ZIP
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $outZip = "dist\romans8-windows-x64-$($env:TAG).zip"
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath $outZip -Force
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $outZip).Path)
+          try {
+            $entries = $archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }
+            if ($entries -notcontains 'romans8_app.exe') {
+              throw "romans8_app.exe missing from $outZip"
+            }
+            if ($entries -notcontains 'whisper/whisper-cli.exe') {
+              throw "whisper/whisper-cli.exe missing from $outZip"
+            }
+            Write-Host "Verified $outZip ($($entries.Count) entries)"
+          } finally {
+            $archive.Dispose()
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*.zip
+
+  build_ios_unsigned:
+    name: Verify iOS Release Build
+    needs: [release_gate, verify_flutter]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+
+  publish_release:
+    name: Publish GitHub Release
+    needs: [release_gate, verify_flutter, build_android, build_windows, build_ios_unsigned]
+    runs-on: ubuntu-latest
+    env:
+      LANG: C.UTF-8
+      PYTHONUTF8: '1'
+      TAG: ${{ needs.release_gate.outputs.tag }}
+      DRAFT: ${{ needs.release_gate.outputs.draft }}
+      PRERELEASE: ${{ needs.release_gate.outputs.prerelease }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums and verify UTF-8 metadata
+        run: |
+          cd dist
+          sha256sum romans8-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          python3 - <<'PY'
+          import os, pathlib
+          tag = os.environ["TAG"]
+          sums = pathlib.Path("SHA256SUMS.txt").read_text(encoding="utf-8")
+          for label, val in [("tag", tag), ("SHA256SUMS.txt", sums)]:
+              if "\ufffd" in val:
+                  raise SystemExit(f"Replacement char found in {label}")
+          print("Release metadata UTF-8 sanity check OK")
+          PY
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v3.1.1
+        with:
+          tag_name: ${{ needs.release_gate.outputs.tag }}
+          name: "말씀암송 ${{ needs.release_gate.outputs.tag }}"
+          draft: ${{ needs.release_gate.outputs.draft == 'true' }}
+          prerelease: ${{ needs.release_gate.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/romans8-android-*.apk
+            dist/romans8-windows-x64-*.zip
+            dist/SHA256SUMS.txt
